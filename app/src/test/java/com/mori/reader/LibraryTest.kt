@@ -1,0 +1,110 @@
+package com.mori.reader
+
+import com.mori.reader.data.DocumentEntity
+import com.mori.reader.data.DocumentWithState
+import com.mori.reader.library.LibraryScanner
+import com.mori.reader.library.NaturalOrder
+import com.mori.reader.library.ScannedFile
+import com.mori.reader.library.TreeRow
+import com.mori.reader.library.buildTree
+import com.mori.reader.library.diffLibrary
+import com.mori.reader.library.nextInFolder
+import com.mori.reader.library.resolveInside
+import com.mori.reader.reading.decodeText
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.nio.charset.Charset
+
+class LibraryTest {
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    private fun file(path: String, text: String = path) =
+        temp.root.resolve(path).apply { parentFile!!.mkdirs(); writeText(text) }
+
+    private fun doc(id: Long, path: String, hash: String? = null, size: Long = 10, missing: Long? = null) =
+        DocumentEntity(id, 1, path, size, 5, hash, missing)
+
+    private fun scan(path: String, size: Long = 10) = ScannedFile(path, size, 5)
+
+    @Test
+    fun 自然排序() {
+        val sorted = listOf("第10章", "第2章", "第1章", "a10", "a9", "a09").sortedWith(NaturalOrder)
+        assertTrue(sorted.indexOf("第2章") < sorted.indexOf("第10章"))
+        assertTrue(sorted.indexOf("a9") < sorted.indexOf("a10"))
+        assertEquals(0, NaturalOrder.compare("同名", "同名"))
+    }
+
+    @Test
+    fun 扫描包含隐藏文件夹并跳过名单() {
+        listOf("a.md", ".claude/b.md", ".git/c.md", "node_modules/d.md", "图/e.MMD", "图/f.png", ".trash/g.md").forEach { file(it) }
+        val found = LibraryScanner(temp.root).files().map { it.path }.toSet()
+        assertEquals(setOf("a.md", ".claude/b.md", "图/e.MMD"), found)
+    }
+
+    @Test
+    fun 越界路径被拒绝() {
+        file("库/a.md"); file("外面.md"); file("库外/b.md")
+        val root = temp.root.resolve("库")
+        assertNotNull(resolveInside(root, "a.md"))
+        assertNull(resolveInside(root, "../外面.md"))
+        assertNull(resolveInside(root, "../库外/b.md"))
+        assertNull(resolveInside(root, "没有.md"))
+    }
+
+    @Test
+    fun 改名后沿用原记录() {
+        val c = diffLibrary(1, listOf(doc(7, "旧.md", "h")), listOf(scan("新/名.md")), emptyList(), 99) { "h" }
+        assertTrue(c.insert.isEmpty())
+        assertEquals(listOf(7L to "新/名.md"), c.update.map { it.id to it.path })
+        assertNull(c.update.single().missingSince)
+    }
+
+    @Test
+    fun 有多个相同内容时不猜测() {
+        val c = diffLibrary(1, listOf(doc(7, "旧.md", "h")), listOf(scan("甲.md"), scan("乙.md")), emptyList(), 99) { "h" }
+        assertEquals(2, c.insert.size)
+        assertEquals(99L, c.update.single().missingSince)
+    }
+
+    @Test
+    fun 内容不同则视为新文稿() {
+        val c = diffLibrary(1, listOf(doc(7, "旧.md", "h")), listOf(scan("新.md")), emptyList(), 99) { "另一个" }
+        assertEquals("新.md", c.insert.single().path)
+        assertEquals(99L, c.update.single().missingSince)
+    }
+
+    @Test
+    fun 读不了的文件夹不算删除_恢复的文件清除标记() {
+        val known = listOf(doc(1, "锁/a.md"), doc(2, "b.md", missing = 3))
+        val c = diffLibrary(1, known, listOf(scan("b.md")), listOf("锁/"), 99) { null }
+        assertEquals(listOf(2L), c.update.map { it.id })
+        assertNull(c.update.single().missingSince)
+    }
+
+    @Test
+    fun 文件树与下一篇() {
+        val items = listOf("b.md", "设计/第10章.md", "设计/第2章.md", "设计/图/x.mmd")
+            .mapIndexed { i, p -> DocumentWithState(doc(i.toLong(), p), null, null, null) }
+        assertEquals(2, buildTree(items, emptySet()).size)
+        val rows = buildTree(items, setOf("设计"))
+        assertEquals(3, (rows[0] as TreeRow.Folder).count)
+        assertEquals(listOf("图", "第2章.md", "第10章.md", "b.md"), rows.drop(1).map {
+            when (it) { is TreeRow.Folder -> it.name; is TreeRow.Document -> it.item.document.fileName }
+        })
+        assertEquals("设计/第10章.md", nextInFolder(items, items[2])?.document?.path)
+        assertNull(nextInFolder(items, items[1]))
+    }
+
+    @Test
+    fun 识别编码() {
+        assertEquals("中文", decodeText("中文".toByteArray()))
+        assertEquals("中文", decodeText("中文".toByteArray(Charset.forName("GB18030"))))
+        assertEquals("中文", decodeText("\uFEFF中文".toByteArray()))
+    }
+}

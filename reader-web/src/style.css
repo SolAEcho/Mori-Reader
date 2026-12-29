@@ -1,0 +1,72 @@
+:root {
+  --font-size: 16px;
+  --line-height: 1.85;
+  --margin: 22px;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: var(--font-size) / var(--line-height) system-ui, -apple-system, 'Microsoft YaHei', sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  overflow-wrap: anywhere;
+}
+.article, .footer { max-width: 42em; margin-inline: auto; padding-inline: var(--margin); }
+/* display: flow-root 让首块的外边距留在内部，高度计算才准确。 */
+.article { display: flow-root; padding-top: 12px; padding-bottom: 24px; }
+.article > :first-child { margin-top: 0; }
+
+p, ul, ol, blockquote, pre, dl, .table-wrap, .front-matter { margin: 0 0 0.9em; }
+h1, h2, h3, h4, h5, h6 { margin: 1.7em 0 0.6em; line-height: 1.45; font-weight: 600; }
+h1 { font-size: 1.5em; }
+h2 { font-size: 1.28em; }
+h3 { font-size: 1.12em; }
+h4, h5, h6 { font-size: 1em; }
+h6 { color: var(--muted); }
+strong { font-weight: 600; }
+a { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.22em; }
+ul, ol { padding-left: 1.5em; }
+li { margin: 0.25em 0; }
+li > ul, li > ol, li > p { margin-bottom: 0.3em; }
+li::marker { color: var(--muted); }
+hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
+blockquote { padding: 0.1em 0 0.1em 1em; border-left: 2px solid var(--line); color: var(--muted); }
+blockquote > :last-child { margin-bottom: 0; }
+
+.contains-task-list { list-style: none; padding-left: 0.2em; }
+.contains-task-list .contains-task-list { padding-left: 1.5em; }
+.task-list-item-checkbox { appearance: none; width: 1em; height: 1em; margin: 0 0.55em 0 0; vertical-align: -0.12em; border: 1px solid var(--muted); border-radius: 4px; }
+.task-list-item-checkbox:checked { border-color: var(--accent); background: linear-gradient(var(--accent), var(--accent)) center / 0.55em 0.55em no-repeat; }
+
+code { font-family: ui-monospace, 'Roboto Mono', Consolas, system-ui, 'Microsoft YaHei', monospace; font-size: 0.875em; background: var(--accent-soft); border-radius: 4px; padding: 0.12em 0.35em; }
+pre { overflow-x: auto; overscroll-behavior-x: contain; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; line-height: 1.6; }
+pre code { background: none; padding: 0; overflow-wrap: normal; }
+
+.table-wrap { overflow-x: auto; overscroll-behavior-x: contain; margin-right: calc(var(--margin) * -1); padding-right: var(--margin); }
+table { border-collapse: collapse; font-size: 0.875em; line-height: 1.6; }
+th, td { text-align: left; vertical-align: top; padding: 0.6em 1.1em 0.6em 0; border-bottom: 1px solid var(--line); min-width: 5em; overflow-wrap: normal; }
+th { color: var(--muted); font-weight: 500; }
+
+img { display: block; max-width: 100%; height: auto; margin: 0.3em auto; border-radius: 8px; }
+[data-theme='dark'] img { filter: brightness(0.86); }
+.image-missing { display: block; padding: 12px 14px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-size: 0.85em; }
+
+.front-matter { color: var(--muted); font-size: 0.82em; border-bottom: 1px solid var(--line); padding-bottom: 0.7em; }
+.front-matter summary { min-height: 32px; display: flex; align-items: center; }
+.front-matter summary::after { content: '展开'; margin-left: auto; color: var(--accent); }
+.front-matter[open] summary::after { content: '收起'; }
+.front-matter dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.2em 1.2em; margin: 0.4em 0 0; }
+.front-matter dd { margin: 0; color: var(--text); }
+
+.footnotes { font-size: 0.85em; color: var(--muted); }
+.footnotes-sep { margin-bottom: 1em; }
+.load-error { color: var(--muted); text-align: center; padding-top: 30vh; }
+
+.footer { padding-top: 8px; padding-bottom: 96px; color: var(--muted); font-size: 14px; text-align: center; }
+.footer button { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 14px 18px; font: inherit; line-height: 1.5; text-align: left; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
+.footer small { color: var(--muted); font-size: 12px; }
+
+.preview-bar { position: fixed; right: 8px; bottom: 8px; display: flex; gap: 6px; }
+.preview-bar select { font: 13px system-ui; padding: 4px; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }

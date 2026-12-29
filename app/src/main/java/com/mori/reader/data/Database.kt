@@ -1,0 +1,98 @@
+package com.mori.reader.data
+
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Embedded
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.RoomDatabase
+import androidx.room.Update
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+data class DocumentWithState(
+    @Embedded val document: DocumentEntity,
+    val percent: Float?,
+    val finished: Boolean?,
+    val openedAt: Long?,
+)
+
+@Dao
+interface LibraryDao {
+    @Query("SELECT * FROM library ORDER BY lastOpenedAt DESC")
+    fun observeAll(): Flow<List<LibraryEntity>>
+
+    @Query("SELECT * FROM library WHERE id = :id")
+    suspend fun get(id: Long): LibraryEntity?
+
+    @Query("SELECT * FROM library WHERE rootPath = :path")
+    suspend fun findByPath(path: String): LibraryEntity?
+
+    @Insert
+    suspend fun insert(library: LibraryEntity): Long
+
+    @Query("UPDATE library SET lastOpenedAt = :at WHERE id = :id")
+    suspend fun touch(id: Long, at: Long)
+
+    @Query("DELETE FROM library WHERE id = :id")
+    suspend fun delete(id: Long)
+}
+
+@Dao
+interface DocumentDao {
+    @Query(
+        "SELECT d.*, s.percent AS percent, s.finished AS finished, s.lastOpenedAt AS openedAt FROM document d " +
+            "LEFT JOIN reading_state s ON s.documentId = d.id WHERE d.libraryId = :libraryId AND d.missingSince IS NULL",
+    )
+    fun observe(libraryId: Long): Flow<List<DocumentWithState>>
+
+    @Query("SELECT * FROM document WHERE libraryId = :libraryId")
+    suspend fun all(libraryId: Long): List<DocumentEntity>
+
+    @Query("SELECT * FROM document WHERE id = :id")
+    suspend fun get(id: Long): DocumentEntity?
+
+    @Query("SELECT * FROM document WHERE libraryId = :libraryId AND path = :path AND missingSince IS NULL")
+    suspend fun findByPath(libraryId: Long, path: String): DocumentEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(documents: List<DocumentEntity>)
+
+    @Update
+    suspend fun update(documents: List<DocumentEntity>)
+
+    @Query("DELETE FROM document WHERE id IN (:ids)")
+    suspend fun delete(ids: List<Long>)
+
+    @Query("UPDATE document SET contentHash = :hash WHERE id = :id")
+    suspend fun setHash(id: Long, hash: String)
+
+    @Query(
+        "SELECT id FROM document WHERE libraryId = :libraryId AND missingSince IS NOT NULL AND " +
+            "(missingSince < :before OR id NOT IN (SELECT documentId FROM reading_state))",
+    )
+    suspend fun expired(libraryId: Long, before: Long): List<Long>
+}
+
+@Dao
+interface ReadingStateDao {
+    @Query("SELECT * FROM reading_state WHERE documentId = :id")
+    suspend fun get(id: Long): ReadingStateEntity?
+
+    @Upsert
+    suspend fun upsert(state: ReadingStateEntity)
+
+    @Query("UPDATE reading_state SET position = :position, percent = :percent WHERE documentId = :id")
+    suspend fun setPosition(id: Long, position: String, percent: Float)
+
+    @Query("UPDATE reading_state SET finished = 1 WHERE documentId = :id")
+    suspend fun setFinished(id: Long)
+}
+
+@Database(entities = [LibraryEntity::class, DocumentEntity::class, ReadingStateEntity::class], version = 1)
+abstract class MoriDatabase : RoomDatabase() {
+    abstract fun libraries(): LibraryDao
+    abstract fun documents(): DocumentDao
+    abstract fun readingStates(): ReadingStateDao
+}

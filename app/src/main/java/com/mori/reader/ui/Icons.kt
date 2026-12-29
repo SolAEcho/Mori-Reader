@@ -1,0 +1,37 @@
+package com.mori.reader.ui
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.unit.dp
+
+/** 统一的细线图标，24 × 24，线宽 1.5。 */
+object MoriIcons {
+    val Reading = icon("M12 6c-2-1.5-5-2-8-2v14c3 0 6 .5 8 2c2-1.5 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14")
+    val Folder = icon("M3 6h6l2 2h10v11H3z")
+    val Document = icon("M6 3h8l4 4v14H6zM9 12h6M9 16h6")
+    val Diagram = icon("M4 4h6v5H4zM14 15h6v5h-6zM7 9v8.5h7")
+    val Settings = icon("M4 7h9.5M18.5 7h1.5M4 17h1.5M10.5 17h9.5M18.5 7a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0M10.5 17a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0")
+    val Contents = icon("M4 6h16M4 12h11M4 18h14")
+    val Text = icon("M4 19L9.5 5L15 19M6 14.5h7M16 19l2.5-7l2.5 7M17 16.5h3")
+    val Theme = icon("M20 12a8 8 0 1 1-16 0a8 8 0 1 1 16 0M12 4v16M12 8l6-1.5M12 12h8M12 16l6 1.5")
+    val Down = icon("M6 9.5l6 6l6-6")
+    val Right = icon("M9.5 6l6 6l-6 6")
+    val Back = icon("M14.5 6l-6 6l6 6")
+    val Plus = icon("M12 5v14M5 12h14")
+    val Check = icon("M5 12.5l4.5 4.5L19 7.5")
+
+    private fun icon(path: String): ImageVector =
+        ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
+            .addPath(
+                pathData = addPathNodes(path),
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.5f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+            .build()
+}
