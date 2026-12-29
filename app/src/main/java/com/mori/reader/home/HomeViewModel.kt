@@ -3,6 +3,7 @@ package com.mori.reader.home
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mori.reader.data.AppSettings
 import com.mori.reader.data.DocumentWithState
 import com.mori.reader.data.LibraryEntity
 import com.mori.reader.library.LibraryRepository
@@ -11,6 +12,7 @@ import com.mori.reader.sync.SyncManager
 import com.mori.reader.sync.SyncStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -44,7 +46,7 @@ data class HomeState(
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class HomeViewModel(private val repository: LibraryRepository, loose: LooseDocuments, private val sync: SyncManager) : ViewModel() {
+class HomeViewModel(private val repository: LibraryRepository, loose: LooseDocuments, private val sync: SyncManager, settings: Flow<AppSettings>) : ViewModel() {
     private class Local(val busy: Boolean = false, val problem: String? = null)
 
     private val expanded = MutableStateFlow<Map<Long, Set<String>>>(emptyMap())
@@ -66,7 +68,10 @@ class HomeViewModel(private val repository: LibraryRepository, loose: LooseDocum
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     init {
-        viewModelScope.launch { currentId.collect { if (it != null) refresh(it) } }
+        // 换书库时刷新；改了要跳过的文件夹也要重新扫描。
+        viewModelScope.launch {
+            combine(currentId, settings.map { it.skipFolders }.distinctUntilChanged()) { id, _ -> id }.collect { if (it != null) refresh(it) }
+        }
     }
 
     fun refresh() {

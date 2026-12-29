@@ -43,10 +43,19 @@ export class Scroller {
     this.pinned ??= this.last ?? this.measure()
   }
 
-  scrollToElement(el: HTMLElement) {
+  /** [above] 是元素上方留出的距离。 */
+  scrollToElement(el: HTMLElement, above = 8) {
     this.pinned = null
     this.userMoved = true
-    scrollTo(0, el.getBoundingClientRect().top + scrollY - 8)
+    scrollTo(0, el.getBoundingClientRect().top + scrollY - above)
+  }
+
+  /** 翻一屏，留两三行重叠，方便接着读。 */
+  turn(direction: 1 | -1) {
+    this.unpin()
+    const line = parseFloat(getComputedStyle(document.body).lineHeight) || 30
+    const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches
+    scrollBy({ top: direction * Math.max(line, innerHeight - line * 2.5), behavior: smooth ? 'smooth' : 'auto' })
   }
 
   snapshot(): Position | null {

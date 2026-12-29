@@ -2,6 +2,7 @@ package com.mori.reader
 
 import com.mori.reader.data.DocumentEntity
 import com.mori.reader.data.DocumentWithState
+import com.mori.reader.data.AppSettings
 import com.mori.reader.library.Formats
 import com.mori.reader.library.LibraryScanner
 import com.mori.reader.library.LinkIndex
@@ -14,7 +15,15 @@ import com.mori.reader.library.nextInFolder
 import com.mori.reader.library.resolveInside
 import com.mori.reader.reading.decodeText
 import com.mori.reader.reading.looseFileName
+import com.mori.reader.search.TextHit
+import com.mori.reader.search.search
+import com.mori.reader.search.searchText
+import com.mori.reader.search.termsOf
+import com.mori.reader.settings.parseFolders
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -128,7 +137,10 @@ class LibraryTest {
         assertEquals("_.._x.md", looseFileName("../../x.md", null))
         assertEquals("未命名.md", looseFileName(null, "text/markdown"))
         assertNull(looseFileName("程序.apk", "application/octet-stream"))
-        assertNull(looseFileName("说明.txt", "text/plain"))
+        assertEquals("说明.txt", looseFileName("说明.txt", "text/plain"))
+        assertEquals("说明.txt", looseFileName("说明", "text/plain"))
+        assertEquals("数据.csv", looseFileName("数据", "text/csv"))
+        assertNull(looseFileName("运行.log", "text/plain"))
     }
 
     @Test
@@ -136,5 +148,50 @@ class LibraryTest {
         assertEquals("中文", decodeText("中文".toByteArray()))
         assertEquals("中文", decodeText("中文".toByteArray(Charset.forName("GB18030"))))
         assertEquals("中文", decodeText("\uFEFF中文".toByteArray()))
+    }
+
+    @Test
+    fun 附加格式默认不列出() {
+        assertTrue(AppSettings().shows("a/说明.md"))
+        assertFalse(AppSettings().shows("a/数据.CSV"))
+        assertFalse(AppSettings().shows("a/图.png"))
+        assertTrue(AppSettings(showTexts = true).shows("a/数据.csv"))
+        assertTrue(AppSettings(showImages = true).shows("a/图.png"))
+        assertEquals("说明", doc(1, "a/说明.md").title)
+        assertEquals("数据.csv", doc(1, "a/数据.csv").title)
+    }
+
+    @Test
+    fun 跳过名单的输入() = assertEquals(setOf("附件", ".git"), parseFolders(" 附件/ \n\n.git\n附件"))
+
+    @Test
+    fun 搜索正文_所有词都要出现() {
+        val text = "# 三极管\n\n  NPN 型的**三极管**\n别的内容\nnpn"
+        assertNull(searchText(text, termsOf("npn 场效应")))
+        val (hits, lines) = searchText(text, termsOf("npn  三极管 NPN"))!!
+        assertEquals(3, lines)
+        assertEquals(TextHit("三极管", "三极管", 0), hits[0])
+        assertEquals(TextHit("NPN 型的**三极管**", "NPN", 0), hits[1])
+    }
+
+    @Test
+    fun 搜索结果只取长行的一段() {
+        val (hits, _) = searchText("前".repeat(500) + "目标" + "后".repeat(500), listOf("目标"))!!
+        assertEquals("目标", hits[0].line.substring(hits[0].at, hits[0].at + 2))
+        assertTrue(hits[0].line.length < 200)
+    }
+
+    @Test
+    fun 搜索先给文件名再给正文() = runBlocking {
+        file("硬件/三极管.md", "NPN 与 PNP")
+        file("硬件/电容.md", "和三极管配合")
+        file("硬件/坏图.png", "三极管")
+        val docs = listOf("硬件/三极管.md", "硬件/电容.md", "硬件/坏图.png", "硬件/已删除.md").mapIndexed { i, p -> doc(i + 1L, p) }
+        val states = search(temp.root, docs, termsOf("三极管")).toList()
+        assertEquals(listOf("硬件/三极管.md"), states.first().names.map { it.path })
+        assertTrue(states.first().texts.isEmpty())
+        assertEquals(listOf("硬件/电容.md"), states.last().texts.map { it.document.path })
+        assertFalse(states.last().running)
+        assertEquals(listOf("硬件/三极管.md"), search(temp.root, docs, termsOf("硬件 三极")).toList().last().names.map { it.path })
     }
 }

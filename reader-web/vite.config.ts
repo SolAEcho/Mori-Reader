@@ -44,6 +44,6 @@ export default defineConfig({
   base: './',
   plugins: [cspPlugin, samplesPlugin],
   server: { host: '127.0.0.1', port: 5173, strictPort: true },
-  build: { target: 'chrome90', outDir: 'dist', assetsInlineLimit: 0 },
+  build: { target: 'chrome90', outDir: 'dist', assetsInlineLimit: 0, license: { fileName: 'licenses.md' } },
   test: { environment: 'jsdom', include: ['tests/**/*.test.ts'] },
 } as Parameters<typeof defineConfig>[0])

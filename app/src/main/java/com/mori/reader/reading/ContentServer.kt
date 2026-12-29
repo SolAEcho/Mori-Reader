@@ -53,7 +53,7 @@ class ContentServer(
         val imageType = Formats.images[extension]
         return when {
             imageType != null -> ok(imageType, null, file.inputStream())
-            extension in Formats.core -> text(file)
+            extension in Formats.texts -> text(file)
             else -> empty(403)
         }
     }

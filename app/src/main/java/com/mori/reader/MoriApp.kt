@@ -27,14 +27,16 @@ class MoriApp : Application() {
     private val database by lazy { Room.databaseBuilder(this, MoriDatabase::class.java, "mori.db").build() }
     private val settingsStore by lazy { SettingsStore(this) }
 
-    val libraries by lazy { LibraryRepository(database) }
+    val libraries by lazy { LibraryRepository(database, ::skipFolders) }
     val reading by lazy { ReadingRepository(database) }
     val loose by lazy { LooseDocuments(database, contentResolver, filesDir.resolve("loose")) }
-    val sync by lazy { SyncManager(this, scope, database, libraries) { settings.value?.syncOnWifiOnly == true } }
+    val sync by lazy { SyncManager(this, scope, database, libraries, { settings.value?.syncOnWifiOnly == true }, ::skipFolders) }
     val remoteImages by lazy { RemoteImages(cacheDir.resolve("remote-images")) }
 
     /** 为空表示还没从磁盘读出来，此时界面先不绘制，避免主题闪烁。 */
     val settings: StateFlow<AppSettings?> by lazy { settingsStore.settings.stateIn(scope, SharingStarted.Eagerly, null) }
+
+    private fun skipFolders() = (settings.value ?: AppSettings()).skipFolders
 
     fun updateSettings(change: (AppSettings) -> AppSettings) {
         val current = settings.value ?: return

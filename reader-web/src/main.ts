@@ -2,6 +2,7 @@ import { hasNative, listen, send, type Incoming, type OpenMessage, type Settings
 import { parsePosition } from './anchor'
 import { highlightCode } from './code'
 import { drawDiagram, errorText, redrawDiagrams, watchDiagrams } from './diagrams'
+import { findText, markFound } from './find'
 import { diagramSource, findMark, renderInto, slug } from './render'
 import { isDiagram, isImage } from './resolve'
 import { Scroller } from './scroller'
@@ -30,6 +31,9 @@ function applySettings(s: Settings) {
   root.style.setProperty('--margin', `${s.margin}px`)
   const changed = theme !== '' && theme !== s.theme
   root.dataset.theme = theme = s.theme
+  // 字体文件按字分成一百多份，浏览器只取用到的。
+  if (s.font === 'serif') void import('@fontsource-variable/noto-serif-sc/index.css')
+  root.dataset.font = s.font
   layoutTables(article)
   if (changed) {
     redrawDiagrams(article)
@@ -133,11 +137,21 @@ async function open(message: OpenMessage) {
     if (mine !== token) return
     layoutTables(article)
     renderFooter(message.next)
-    scroller.load(blocks, infos, message.hash ? null : parsePosition(message.position))
+    const { find } = message
+    const reveal = () => {
+      const range = find && findText(article, find.text, find.line)
+      return range ? markFound(range) : null
+    }
+    const found = reveal()
+    scroller.load(blocks, infos, message.hash || found ? null : parsePosition(message.position))
     if (message.hash) goto(message.hash)
+    if (found) scroller.scrollToElement(found, innerHeight * 0.3)
     watchDiagrams(article)
     send({ t: 'opened', token, percent: scroller.percent(), toc })
-    void highlightCode(article, () => mine !== token)
+    void highlightCode(article, () => mine !== token).then(() => {
+      // 代码着色会重建节点，标记要补回来。
+      if (found && !found.isConnected && mine === token) reveal()
+    })
     const images = [...article.querySelectorAll('img')]
     await Promise.allSettled(images.map((i) => i.decode()))
     if (mine === token) scroller.imagesSettled()
@@ -230,6 +244,7 @@ function receive(message: Incoming) {
   if (message.t === 'open') void open(message)
   else if (message.t === 'settings') applySettings(message.settings)
   else if (message.t === 'closeViewer') viewer.isModal && viewer.close()
+  else if (message.t === 'page') viewer.isOpen || scroller.turn(message.direction)
   else goto(message.id)
 }
 

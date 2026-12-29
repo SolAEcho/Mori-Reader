@@ -1,6 +1,8 @@
 /** 与原生通信的消息。浏览器预览时没有原生端，消息只打印到控制台。 */
 export interface Settings {
   theme: 'white' | 'paper' | 'dark'
+  /** system：系统黑体；serif：内置的思源宋体。 */
+  font: 'system' | 'serif'
   fontSize: number
   lineHeight: number
   margin: number
@@ -14,11 +16,13 @@ export interface OpenMessage {
   url: string
   position: unknown
   hash: string | null
+  /** 从搜索结果打开：搜索词，以及它在原文里所在的一行。 */
+  find: { text: string; line: string } | null
   next: string | null
   settings: Settings
 }
 
-export type Incoming = OpenMessage | { t: 'settings'; settings: Settings } | { t: 'goto'; id: string } | { t: 'closeViewer' }
+export type Incoming = OpenMessage | { t: 'settings'; settings: Settings } | { t: 'goto'; id: string } | { t: 'closeViewer' } | { t: 'page'; direction: 1 | -1 }
 
 export type Outgoing =
   | { t: 'ready' }

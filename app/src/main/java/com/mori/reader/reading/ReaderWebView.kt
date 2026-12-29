@@ -17,6 +17,7 @@ data class TocItem(val id: String, val level: Int, val text: String)
 
 data class WebSettings(
     val theme: String,
+    val font: String,
     val fontSize: Int,
     val lineHeight: Float,
     val margin: Int,
@@ -24,6 +25,7 @@ data class WebSettings(
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("theme", theme)
+        .put("font", font)
         .put("fontSize", fontSize)
         .put("lineHeight", lineHeight.toDouble())
         .put("margin", margin)
@@ -45,7 +47,10 @@ interface ReaderEvents {
     fun onCrashed()
 }
 
-data class OpenRequest(val url: String, val position: String?, val hash: String?, val next: String?)
+/** 从搜索结果打开时要找的文字，以及它在原文里所在的一行。 */
+data class FindText(val text: String, val line: String)
+
+data class OpenRequest(val url: String, val position: String?, val hash: String?, val find: FindText?, val next: String?)
 
 /** 装载正文网页的 WebView，以及与它之间的消息收发。每个阅读页各用一个，只打开一篇文稿。 */
 @SuppressLint("SetJavaScriptEnabled", "ViewConstructor")
@@ -93,6 +98,9 @@ class ReaderWebView(
 
     fun goTo(id: String) = post(JSONObject().put("t", "goto").put("id", id))
 
+    /** 翻一屏，1 向下，-1 向上。 */
+    fun turn(direction: Int) = post(JSONObject().put("t", "page").put("direction", direction))
+
     fun closeViewer() = post(JSONObject().put("t", "closeViewer"))
 
     /** 取走最后的位置再销毁，避免丢掉停止滚动前后那一瞬间的进度。 */
@@ -125,6 +133,7 @@ class ReaderWebView(
                 .put("url", request.url)
                 .put("position", request.position?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject.NULL)
                 .put("hash", request.hash ?: JSONObject.NULL)
+                .put("find", request.find?.let { JSONObject().put("text", it.text).put("line", it.line) } ?: JSONObject.NULL)
                 .put("next", request.next ?: JSONObject.NULL)
                 .put("settings", settings.toJson()),
         )

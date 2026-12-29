@@ -30,14 +30,16 @@ class SyncPlan(
     /** 太大，只登记，点开时再下载。 */
     val large: List<RemoteItem>,
     val delete: List<String>,
+    /** 用户改了设置后不再需要的文件，不算服务器上不见了。 */
+    val dropped: List<String>,
     /** 删除得可疑，要先问用户。 */
     val suspicious: Boolean,
 )
 
 const val LARGE_FILE_BYTES = 50L * 1024 * 1024
 
-/** 比较服务器清单与上次的记录。[present] 判断本地文件是否还在。 */
-fun planSync(known: List<SyncEntryEntity>, remote: List<RemoteItem>, present: (String) -> Boolean): SyncPlan {
+/** 比较服务器清单与上次的记录。[skip] 是跳过的文件夹名，[present] 判断本地文件是否还在。 */
+fun planSync(known: List<SyncEntryEntity>, remote: List<RemoteItem>, skip: Set<String>, present: (String) -> Boolean): SyncPlan {
     val before = known.associateBy { it.path }
     fun unchanged(item: RemoteItem, entry: SyncEntryEntity) =
         if (item.etag != null && entry.etag != null) item.etag == entry.etag
@@ -52,8 +54,10 @@ fun planSync(known: List<SyncEntryEntity>, remote: List<RemoteItem>, present: (S
         if (item.size > LARGE_FILE_BYTES) large += item else download += item
     }
     val remotePaths = remote.mapTo(HashSet()) { it.path }
-    val delete = known.map { it.path }.filter { it !in remotePaths }
-    return SyncPlan(download, large, delete, suspicious = delete.isNotEmpty() && (remote.isEmpty() || delete.size * 2 > known.size))
+    val (dropped, delete) = known.map { it.path }.filter { it !in remotePaths }
+        .partition { path -> path.split('/').dropLast(1).any { it in skip } }
+    val suspicious = delete.isNotEmpty() && (remote.isEmpty() || delete.size * 2 > known.size - dropped.size)
+    return SyncPlan(download, large, delete, dropped, suspicious)
 }
 
 class SyncResult(val downloaded: Int, val failed: Int, val unconfirmedDeletes: List<String>)
@@ -74,7 +78,7 @@ class Syncer(
     suspend fun run(onProgress: (Int, Int?) -> Unit = { _, _ -> }, onReadable: suspend () -> Unit = {}): SyncResult {
         onProgress(0, null)
         val remote = listAll()
-        val plan = planSync(store.all(), remote) { root.resolve(it).isFile }
+        val plan = planSync(store.all(), remote, skip) { root.resolve(it).isFile }
         for (item in plan.large) {
             root.resolve(item.path).delete()
             store.put(entry(item, large = true))
@@ -84,6 +88,7 @@ class Syncer(
         val failed = download(plan, onProgress, onReadable)
         // 有文件没下载成功时先不删，避免改名的文件新旧两份都没有。
         val delete = if (failed > 0) emptyList() else plan.delete
+        delete(plan.dropped)
         if (!plan.suspicious) delete(delete)
         return SyncResult(plan.download.size - failed, failed, if (plan.suspicious) delete else emptyList())
     }

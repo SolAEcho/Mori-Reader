@@ -277,13 +277,13 @@ class SyncTest {
     @Test
     fun 大文件只登记() {
         val big = RemoteItem("大.md", false, LARGE_FILE_BYTES + 1, null, "1")
-        val plan = planSync(emptyList(), listOf(big)) { false }
+        val plan = planSync(emptyList(), listOf(big), emptySet()) { false }
         assertEquals(listOf(big), plan.large)
         assertTrue(plan.download.isEmpty())
         val known = SyncEntryEntity(1, "大.md", "1", null, LARGE_FILE_BYTES + 1, large = true)
-        assertTrue(planSync(listOf(known), listOf(big)) { false }.large.isEmpty())
-        assertEquals(1, planSync(listOf(known), listOf(big.copy(etag = "2"))) { false }.large.size)
-        assertTrue(planSync(listOf(known.copy(large = false)), listOf(big)) { true }.large.isEmpty())
+        assertTrue(planSync(listOf(known), listOf(big), emptySet()) { false }.large.isEmpty())
+        assertEquals(1, planSync(listOf(known), listOf(big.copy(etag = "2")), emptySet()) { false }.large.size)
+        assertTrue(planSync(listOf(known.copy(large = false)), listOf(big), emptySet()) { true }.large.isEmpty())
     }
 
     @Test
@@ -299,5 +299,15 @@ class SyncTest {
             assertTrue(address, sendsPasswordInClear(parseAddress("http://$address/")!!))
         }
         assertFalse(sendsPasswordInClear(parseAddress("https://nas.example/")!!))
+    }
+
+    @Test
+    fun 改了跳过名单后删掉副本_不当作服务器丢了文件() {
+        fun known(path: String) = SyncEntryEntity(1, path, "e", null, 1, false)
+        val paths = listOf("附件/a.png", "附件/b.png", "甲/附件/c.png", "甲/正文.md")
+        val plan = planSync(paths.map(::known), listOf(RemoteItem("甲/正文.md", false, 1, null, "e")), setOf("附件")) { true }
+        assertEquals(paths.take(3), plan.dropped)
+        assertTrue(plan.delete.isEmpty())
+        assertFalse(plan.suspicious)
     }
 }

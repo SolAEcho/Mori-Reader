@@ -26,7 +26,8 @@ fun sha256(file: File): String {
     return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
-class LibraryRepository(private val db: MoriDatabase) {
+/** [skip] 是用户设置的要跳过的文件夹名。 */
+class LibraryRepository(private val db: MoriDatabase, private val skip: () -> Set<String>) {
     private val scanning = Mutex()
     private val links = ConcurrentHashMap<Long, LinkIndex>()
     val libraries = db.libraries().observeAll()
@@ -57,7 +58,7 @@ class LibraryRepository(private val db: MoriDatabase) {
     suspend fun links(libraryId: Long): LinkIndex = links[libraryId] ?: withContext(Dispatchers.IO) {
         val library = db.libraries().get(libraryId)
         if (library == null || library.type == LibraryEntity.TYPE_LOOSE) return@withContext LinkIndex(emptyList())
-        LinkIndex(LibraryScanner(File(library.rootPath)).files().map { it.path }.toList()).also { links[libraryId] = it }
+        LinkIndex(LibraryScanner(File(library.rootPath), skip()).files().map { it.path }.toList()).also { links[libraryId] = it }
     }
 
     suspend fun refresh(libraryId: Long) = scanning.withLock {
@@ -69,10 +70,10 @@ class LibraryRepository(private val db: MoriDatabase) {
             if (!root.isDirectory || root.listFiles() == null) throw IOException("无法读取 ${library.rootPath}")
 
             val known = db.documents().all(libraryId)
-            val scanner = LibraryScanner(root)
+            val scanner = LibraryScanner(root, skip())
             val scanned = mutableListOf<ScannedFile>()
             val linkable = mutableListOf<String>()
-            scanner.files().onEach { linkable += it.path }.filter { Formats.extension(it.path) in Formats.core }.chunked(200).forEach { batch ->
+            scanner.files().onEach { linkable += it.path }.chunked(200).forEach { batch ->
                 scanned += batch
                 // 首次扫描边扫边显示；之后要等全部扫完才能判断改名。
                 if (known.isEmpty()) db.documents().insert(batch.map { DocumentEntity(libraryId = libraryId, path = it.path, size = it.size, modifiedAt = it.modifiedAt) })
@@ -80,7 +81,7 @@ class LibraryRepository(private val db: MoriDatabase) {
             links[libraryId] = LinkIndex(linkable)
             // 镜像里还没下载的大文件也要列出来。
             val onDisk = scanned.mapTo(HashSet()) { it.path }
-            val large = db.sync().large(libraryId).filter { it.path !in onDisk && Formats.extension(it.path) in Formats.core }
+            val large = db.sync().large(libraryId).filter { it.path !in onDisk }
                 .map { ScannedFile(it.path, it.size, 0) }
             scanned += large
             if (known.isEmpty()) {

@@ -7,7 +7,8 @@ import mark from 'markdown-it-mark'
 import { normalize, type BlockInfo } from './anchor'
 import { decorateCode } from './code'
 import { buildBlockIds, buildCallouts, obsidian, targetText } from './obsidian'
-import { extensionOf, isDiagram, isImage, resolveTargets } from './resolve'
+import { buildPlain, buildSheet } from './plain'
+import { extensionOf, isDiagram, isImage, isPlain, isSheet, resolveTargets } from './resolve'
 
 export interface TocItem {
   id: string
@@ -234,8 +235,8 @@ async function buildLinks(root: HTMLElement, context: RenderContext, expand: boo
       const { file, hash } = splitTarget(slot.dataset.target!)
       const url = found.get(file) ?? null
       let el: HTMLElement
-      if (!expand && url && !isImage(url)) {
-        // 嵌入只展开一层，更深的显示为链接。
+      if (url && (isPlain(url) || isSheet(url) || (!expand && !isImage(url)))) {
+        // 嵌入只展开一层，更深的显示为链接；纯文本和表格文件也只给链接。
         el = Object.assign(document.createElement('a'), { className: 'wikilink', textContent: slot.dataset.label || targetText(slot.dataset.target!), href: url })
       } else el = await buildEmbed(slot, url, hash, context)
       const parent = slot.parentElement!
@@ -265,7 +266,22 @@ async function buildContent(root: HTMLElement, body: string, context: RenderCont
   await buildLinks(root, context, expand)
 }
 
+/** 纯文本和表格文件：没有目录，也不解析任何标记。 */
+function renderFile(target: HTMLElement, source: string, url: string): Rendered {
+  if (isSheet(url)) {
+    const { nodes, rows } = buildSheet(source, extensionOf(url) === 'tsv')
+    target.replaceChildren(...nodes)
+    // 按行定位；整张表算一块的话，长表格的位置不够准。
+    const blocks = rows.length ? rows : nodes
+    blocks.forEach((el, i) => (el.dataset.block = String(i)))
+    return { toc: [], blocks, infos: blocks.map((el) => ({ text: normalize([...el.children].map((c) => c.textContent).join(' ')), headings: [] })) }
+  }
+  target.replaceChildren(...buildPlain(source))
+  return { toc: [], ...collectBlocks(target) }
+}
+
 export async function renderInto(target: HTMLElement, source: string, context: RenderContext): Promise<Rendered> {
+  if (isSheet(context.url) || isPlain(context.url)) return renderFile(target, source, context.url)
   const { meta, raw, body } = splitFrontMatter(source)
   // 先在页面外准备好，避免读者看到半成品。
   const draft = document.createElement('div')

@@ -6,6 +6,8 @@ data class ScannedFile(val path: String, val size: Long, val modifiedAt: Long)
 
 object Formats {
     val core = setOf("md", "markdown", "mmd", "mermaid")
+    private val sheets = setOf("csv", "tsv")
+    private val extraTexts = sheets + "txt"
     val images = mapOf(
         "png" to "image/png",
         "jpg" to "image/jpeg",
@@ -15,11 +17,20 @@ object Formats {
         "svg" to "image/svg+xml",
     )
 
+    /** 内容是文字的格式，可以搜索正文。 */
+    val texts = core + extraTexts
+
     /** 能打开的全部格式。 */
-    val all = core + images.keys
+    val all = texts + images.keys
 
     fun extension(name: String) = name.substringAfterLast('.', "").lowercase()
     fun isDiagram(name: String) = extension(name) in setOf("mmd", "mermaid")
+    fun isImage(name: String) = extension(name) in images
+    fun isSheet(name: String) = extension(name) in sheets
+    fun isExtraText(name: String) = extension(name) in extraTexts
+
+    /** 整篇就是一张图，直接用查看器打开，没有百分比进度。 */
+    fun isPicture(name: String) = isDiagram(name) || isImage(name)
 }
 
 /** 逐个列出书库里的文稿，包括 . 开头的文件夹。 */

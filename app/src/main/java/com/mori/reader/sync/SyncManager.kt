@@ -8,7 +8,6 @@ import com.mori.reader.data.MoriDatabase
 import com.mori.reader.data.SyncEntryEntity
 import com.mori.reader.data.WebDavConfigEntity
 import com.mori.reader.library.LibraryRepository
-import com.mori.reader.library.LibraryScanner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,6 +38,7 @@ class SyncManager(
     private val db: MoriDatabase,
     private val libraries: LibraryRepository,
     private val wifiOnly: () -> Boolean,
+    private val skip: () -> Set<String>,
 ) {
     private val jobs = HashMap<Long, Job>()
     private val _status = MutableStateFlow<Map<Long, SyncStatus>>(emptyMap())
@@ -148,7 +148,7 @@ class SyncManager(
             override suspend fun put(entry: SyncEntryEntity) = db.sync().put(entry)
             override suspend fun remove(paths: List<String>) = paths.chunked(500).forEach { db.sync().remove(libraryId, it) }
         }
-        return Syncer(WebDavClient(account(libraryId)), libraryId, root, root.resolveSibling("part"), store, LibraryScanner.DEFAULT_SKIP)
+        return Syncer(WebDavClient(account(libraryId)), libraryId, root, root.resolveSibling("part"), store, skip())
     }
 
     private fun onWifi(): Boolean {

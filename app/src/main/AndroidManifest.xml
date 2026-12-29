@@ -34,6 +34,10 @@
                 <data android:mimeType="text/markdown" />
                 <data android:mimeType="text/x-markdown" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="text/tab-separated-values" />
+                <data android:mimeType="image/svg+xml" />
                 <data android:mimeType="application/octet-stream" />
                 <!-- 安卓自带的类型表把 .mmd 归为化学文件 -->
                 <data android:mimeType="chemical/x-macromodel-input" />

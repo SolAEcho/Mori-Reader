@@ -13,9 +13,12 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.add
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -44,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +64,9 @@ import com.mori.reader.data.MoriTheme
 import com.mori.reader.library.Formats
 import com.mori.reader.library.TreeRow
 import com.mori.reader.library.buildTree
+import com.mori.reader.reading.FindText
+import com.mori.reader.search.SearchTab
+import com.mori.reader.search.SearchViewModel
 import com.mori.reader.settings.SettingsTab
 import com.mori.reader.ui.MoriIcons
 import com.mori.reader.ui.theme.Mori
@@ -68,6 +75,7 @@ import com.mori.reader.ui.theme.MoriReaderTheme
 enum class HomeTab(val label: String, val icon: ImageVector) {
     Reading("在读", MoriIcons.Reading),
     Library("书库", MoriIcons.Folder),
+    Search("搜索", MoriIcons.Search),
     Settings("设置", MoriIcons.Settings),
 }
 
@@ -81,29 +89,35 @@ class HomeActions(
     val editAccount: (Long) -> Unit = {},
     val confirmDeletes: (Boolean) -> Unit = {},
     val open: (Long) -> Unit = {},
+    val openAt: (Long, FindText?) -> Unit = { _, _ -> },
+    val licenses: () -> Unit = {},
 )
 
 @Composable
 fun HomeScreen(
     model: HomeViewModel,
+    search: SearchViewModel,
     settings: AppSettings,
     onSettings: ((AppSettings) -> AppSettings) -> Unit,
     onAddLibrary: () -> Unit,
     onWebDav: (Long?) -> Unit,
-    onOpen: (Long) -> Unit,
+    onOpen: (Long, FindText?) -> Unit,
+    onLicenses: () -> Unit,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(HomeTab.Reading) }
     val actions = HomeActions(
         model::refresh, model::toggle, model::openLibrary, model::removeLibrary,
-        onAddLibrary, { onWebDav(null) }, onWebDav, model::confirmDeletes, onOpen,
+        onAddLibrary, { onWebDav(null) }, onWebDav, model::confirmDeletes, { onOpen(it, null) }, onOpen, onLicenses,
     )
-    state?.let { HomeContent(it, tab, { t -> tab = t }, settings, onSettings, actions) }
+    state?.let { HomeContent(it, search, tab, { t -> tab = t }, settings, onSettings, actions) }
 }
 
 @Composable
 fun HomeContent(
     state: HomeState,
+    /** 只有预览里为空。 */
+    search: SearchViewModel?,
     tab: HomeTab,
     onTab: (HomeTab) -> Unit,
     settings: AppSettings,
@@ -113,12 +127,15 @@ fun HomeContent(
     Column(Modifier.fillMaxSize().background(Mori.colors.bg)) {
         Box(
             Modifier.weight(1f).fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                // 键盘会盖住底栏，给键盘让位时要减去底栏的高度。
+                .consumeWindowInsets(WindowInsets.navigationBars.add(WindowInsets(bottom = BAR_HEIGHT + 1.dp))),
         ) {
             when (tab) {
                 HomeTab.Reading -> ReadingTab(state, actions) { onTab(HomeTab.Library) }
-                HomeTab.Library -> LibraryTab(state, actions)
-                HomeTab.Settings -> SettingsTab(settings, onSettings)
+                HomeTab.Library -> LibraryTab(state, settings, actions)
+                HomeTab.Search -> search?.let { SearchTab(it, state.current?.name, actions.openAt) }
+                HomeTab.Settings -> SettingsTab(settings, onSettings, actions.licenses)
             }
         }
         BottomBar(tab, onTab)
@@ -135,11 +152,13 @@ fun HomeContent(
     }
 }
 
+private val BAR_HEIGHT = 60.dp
+
 @Composable
 private fun BottomBar(tab: HomeTab, onTab: (HomeTab) -> Unit) {
     Column(Modifier.background(Mori.colors.surface)) {
         HorizontalDivider(color = Mori.colors.line)
-        Row(Modifier.navigationBarsPadding().height(60.dp).fillMaxWidth()) {
+        Row(Modifier.navigationBarsPadding().height(BAR_HEIGHT).fillMaxWidth()) {
             for (item in HomeTab.entries) {
                 val color = if (item == tab) Mori.colors.accent else Mori.colors.muted
                 Column(
@@ -171,7 +190,7 @@ fun Hint(text: String, modifier: Modifier = Modifier) {
 private val pagePadding = PaddingValues(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 32.dp)
 
 private fun progressLabel(item: DocumentWithState): String = when {
-    Formats.isDiagram(item.document.path) -> ""
+    Formats.isPicture(item.document.path) -> ""
     item.finished == true -> "读完"
     item.percent != null && item.percent >= 0.01f -> "${(item.percent * 100).toInt()}%"
     else -> ""
@@ -218,7 +237,7 @@ private fun ContinueCard(item: DocumentWithState, loose: Boolean, onClick: () ->
             Hint(if (loose) "从其他应用打开" else item.document.folder.replace("/", " / "), Modifier.weight(1f))
             Hint(progressLabel(item))
         }
-        if (!Formats.isDiagram(item.document.path)) Box(Modifier.padding(top = 12.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Mori.colors.line)) {
+        if (!Formats.isPicture(item.document.path)) Box(Modifier.padding(top = 12.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Mori.colors.line)) {
             Box(Modifier.fillMaxWidth(if (item.finished == true) 1f else item.percent ?: 0f).height(3.dp).background(Mori.colors.accent))
         }
     }
@@ -238,11 +257,12 @@ private fun NoLibrary(actions: HomeActions) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LibraryTab(state: HomeState, actions: HomeActions) {
+private fun LibraryTab(state: HomeState, settings: AppSettings, actions: HomeActions) {
     val current = state.current ?: return NoLibrary(actions)
     var choosing by remember { mutableStateOf(false) }
-    val rows = remember(state.documents, state.expanded) { buildTree(state.documents, state.expanded) }
-    val latest = state.documents.filter { it.openedAt != null }.maxByOrNull { it.openedAt!! }?.document?.id
+    val documents = remember(state.documents, settings.showTexts, settings.showImages) { state.documents.filter { settings.shows(it.document.path) } }
+    val rows = remember(documents, state.expanded) { buildTree(documents, state.expanded) }
+    val latest = documents.filter { it.openedAt != null }.maxByOrNull { it.openedAt!! }?.document?.id
     PullToRefreshBox(state.refreshing, actions.refresh, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding) {
             item(key = "title") {
@@ -253,7 +273,7 @@ private fun LibraryTab(state: HomeState, actions: HomeActions) {
                     ScreenTitle(current.name, Modifier.weight(1f, fill = false))
                     Icon(MoriIcons.Down, null, Modifier.padding(start = 6.dp).size(20.dp), tint = Mori.colors.muted)
                 }
-                Hint(statusLine(state), Modifier.padding(bottom = 14.dp))
+                Hint(statusLine(state, documents.size), Modifier.padding(bottom = 14.dp))
             }
             if (rows.isEmpty() && !state.refreshing && state.error == null) {
                 item { Hint("这个文件夹里没有 Markdown 或 Mermaid 文件。") }
@@ -269,8 +289,8 @@ private fun LibraryTab(state: HomeState, actions: HomeActions) {
     if (choosing) LibrarySheet(state, actions) { choosing = false }
 }
 
-private fun statusLine(state: HomeState): String {
-    val count = "${state.documents.size} 篇文稿"
+private fun statusLine(state: HomeState, documents: Int): String {
+    val count = "$documents 篇文稿"
     val remote = state.remote ?: return state.error ?: count
     val status = remote.status
     return when {
@@ -304,12 +324,19 @@ private fun FolderRow(row: TreeRow.Folder, onClick: () -> Unit) = TreeLine(row.d
 }
 
 @Composable
+fun DocumentIcon(name: String, tint: Color) {
+    val (icon, label) = when {
+        Formats.isDiagram(name) -> MoriIcons.Diagram to "图表"
+        Formats.isImage(name) -> MoriIcons.Image to "图片"
+        Formats.isSheet(name) -> MoriIcons.Sheet to "表格"
+        else -> MoriIcons.Document to "文稿"
+    }
+    Icon(icon, label, Modifier.size(20.dp), tint = tint)
+}
+
+@Composable
 private fun DocumentRow(item: DocumentWithState, depth: Int, highlight: Boolean, onClick: () -> Unit) = TreeLine(depth, onClick) {
-    val diagram = Formats.isDiagram(item.document.fileName)
-    Icon(
-        if (diagram) MoriIcons.Diagram else MoriIcons.Document, if (diagram) "图表" else "文稿", Modifier.size(20.dp),
-        tint = if (highlight) Mori.colors.accent else Mori.colors.muted,
-    )
+    DocumentIcon(item.document.fileName, if (highlight) Mori.colors.accent else Mori.colors.muted)
     Text(
         item.document.title, Modifier.weight(1f), color = if (highlight) Mori.colors.accent else Mori.colors.text,
         fontSize = 15.sp, lineHeight = 21.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -375,7 +402,7 @@ private fun previewState(): HomeState {
 
 @Composable
 private fun PreviewHome(theme: MoriTheme, tab: HomeTab) =
-    MoriReaderTheme(theme) { HomeContent(previewState(), tab, {}, AppSettings(), {}, HomeActions()) }
+    MoriReaderTheme(theme) { HomeContent(previewState(), null, tab, {}, AppSettings(), {}, HomeActions()) }
 
 @Preview(name = "在读 白")
 @Composable

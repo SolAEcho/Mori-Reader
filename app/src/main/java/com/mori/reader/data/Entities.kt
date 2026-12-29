@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.mori.reader.library.Formats
 
 /** 书库。WebDAV 书库的 [rootPath] 指向应用私有目录里的镜像。 */
 @Entity(tableName = "library", indices = [Index("rootPath", unique = true)])
@@ -43,7 +44,9 @@ data class DocumentEntity(
     val missingSince: Long? = null,
 ) {
     val fileName: String get() = path.substringAfterLast('/')
-    val title: String get() = fileName.substringBeforeLast('.').ifEmpty { fileName }
+
+    /** 附加格式保留扩展名，免得和同名的文稿分不清。 */
+    val title: String get() = if (Formats.extension(fileName) in Formats.core) fileName.substringBeforeLast('.').ifEmpty { fileName } else fileName
     val folder: String get() = path.substringBeforeLast('/', "")
 }
 

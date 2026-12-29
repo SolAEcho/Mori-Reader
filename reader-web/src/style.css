@@ -14,6 +14,7 @@ body {
   overflow-wrap: anywhere;
 }
 .article, .footer { max-width: 42em; margin-inline: auto; padding-inline: var(--margin); }
+[data-font='serif'] .article { font-family: 'Noto Serif SC Variable', serif; }
 /* display: flow-root 让首块的外边距留在内部，高度计算才准确。 */
 .article { display: flow-root; padding-top: 12px; padding-bottom: 24px; }
 .article > :first-child { margin-top: 0; }
@@ -125,6 +126,11 @@ img { display: block; max-width: 100%; height: auto; margin: 0.3em auto; border-
 .front-matter[open] summary::after { content: '收起'; }
 .front-matter dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.2em 1.2em; margin: 0.4em 0 0; }
 .front-matter dd { margin: 0; color: var(--text); }
+
+.plain { white-space: pre-wrap; }
+.plain.continued { margin-bottom: 0; }
+.file-note { color: var(--muted); font-size: 0.85em; }
+.found { background: var(--mark); box-shadow: 0 0 0 2px var(--mark); border-radius: 2px; }
 
 .footnotes { font-size: 0.85em; color: var(--muted); }
 .footnotes-sep { margin-bottom: 1em; }

@@ -64,6 +64,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mori.reader.BuildConfig
+import com.mori.reader.MainActivity
 import com.mori.reader.MoriApp
 import com.mori.reader.data.AppSettings
 import com.mori.reader.data.MoriTheme
@@ -91,6 +92,7 @@ fun ReaderScreen(
     app: MoriApp,
     documentId: Long,
     hash: String?,
+    find: FindText?,
     settings: AppSettings,
     theme: MoriTheme,
     onOpen: (Long, String) -> Unit,
@@ -106,7 +108,7 @@ fun ReaderScreen(
             onClose()
             return@produceState
         }
-        val siblings = app.libraries.documents(opened.library.id).first()
+        val siblings = app.libraries.documents(opened.library.id).first().filter { it.document.id == documentId || settings.shows(it.document.path) }
         val next = siblings.find { it.document.id == documentId }?.let { nextInFolder(siblings, it) }?.document
         val large = if (opened.file.isFile) null else app.sync.largeFile(opened.library.id, opened.document.path)
         value = Loaded(opened, next?.id, next?.title, large)
@@ -116,7 +118,8 @@ fun ReaderScreen(
         loaded?.let {
             key(it) {
                 if (it.large != null) LargeFile(app, it.large) { attempt++ }
-                else Reader(app, it, hash, settings, theme, onOpen, onReplace) { attempt++ }
+                // 重新载入时回到刚才读的地方，不再跳到最初的标题或搜索结果。
+                else Reader(app, it, hash.takeIf { attempt == 0 }, find.takeIf { attempt == 0 }, settings, theme, onOpen, onReplace) { attempt++ }
             }
         }
     }
@@ -127,6 +130,7 @@ private fun Reader(
     app: MoriApp,
     loaded: Loaded,
     hash: String?,
+    find: FindText?,
     settings: AppSettings,
     theme: MoriTheme,
     onOpen: (Long, String) -> Unit,
@@ -188,7 +192,7 @@ private fun Reader(
         val server = ContentServer(context, app.reading, app.libraries, app.remoteImages, BuildConfig.DEBUG && settings.devServer) { currentSettings.remoteImages }
         ReaderWebView(context, server, events).apply {
             setBackgroundColor(theme.colors().bg.toArgb())
-            open(OpenRequest(ReaderWebView.documentUrl(opened.library.id, opened.document.path), opened.state.position, hash, loaded.nextTitle))
+            open(OpenRequest(ReaderWebView.documentUrl(opened.library.id, opened.document.path), opened.state.position, hash, find, loaded.nextTitle))
         }
     }
     DisposableEffect(web) { onDispose { web.close() } }
@@ -196,7 +200,7 @@ private fun Reader(
 
     LaunchedEffect(settings, theme) {
         web.setBackgroundColor(theme.colors().bg.toArgb())
-        web.apply(WebSettings(theme.key, settings.fontSize, settings.lineHeight, settings.margin, settings.remoteImages))
+        web.apply(WebSettings(theme.key, settings.font.key, settings.fontSize, settings.lineHeight, settings.margin, settings.remoteImages))
     }
 
     val window = (context as Activity).window
@@ -210,13 +214,22 @@ private fun Reader(
     val changed by remember { app.reading.changed(opened) }.collectAsStateWithLifecycle(false)
     BackHandler(viewing) { web.closeViewer() }
 
+    val turning = settings.volumeKeys && !viewing && !Formats.isPicture(opened.document.path)
+    DisposableEffect(turning) {
+        val activity = context as MainActivity
+        val turn: ((Int) -> Unit)? = if (turning) web::turn else null
+        if (turn != null) activity.turnPage = turn
+        // 翻到下一篇时，新页面先出现，旧页面后退出。
+        onDispose { if (activity.turnPage === turn) activity.turnPage = null }
+    }
+
     Box(Modifier.fillMaxSize()) {
         AndroidView(
             { web },
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
         )
         AnimatedVisibility(bars && !viewing, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it }, exit = slideOutVertically { it }) {
-            ReaderBar(percent.takeUnless { Formats.isDiagram(opened.document.path) }, toc.isNotEmpty()) { sheet = it }
+            ReaderBar(percent.takeUnless { Formats.isPicture(opened.document.path) }, toc.isNotEmpty()) { sheet = it }
         }
     }
     if (changed && !viewing) {
@@ -237,7 +250,7 @@ private fun LargeFile(app: MoriApp, entry: SyncEntryEntity, onReady: () -> Unit)
     var error by remember { mutableStateOf<String?>(null) }
     fun size(bytes: Long) = "${bytes / (1024 * 1024)} MB"
     // 文本超过上限，下载了也打不开。
-    val openable = Formats.extension(entry.path) in Formats.images
+    val openable = Formats.isImage(entry.path)
     Column(Modifier.fillMaxSize().padding(36.dp), Arrangement.spacedBy(16.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
         Text(entry.path.substringAfterLast('/'), color = Mori.colors.text, fontSize = 18.sp)
         Text(error ?: "这个文件有 ${size(entry.size)}，" + if (openable) "没有随书库一起下载。" else "太大了，无法打开。", color = Mori.colors.muted, fontSize = 14.sp)

@@ -24,8 +24,11 @@ fun looseFileName(displayName: String?, mimeType: String?): String? {
     val extension = Formats.extension(clean)
     val stem = (if (extension.isEmpty()) clean else clean.substringBeforeLast('.')).take(100).ifBlank { "未命名" }
     return when {
-        extension in Formats.core -> "$stem.$extension"
+        extension in Formats.all -> "$stem.$extension"
         mimeType == "text/markdown" || mimeType == "text/x-markdown" -> "$stem.md"
+        // 有别的扩展名时不猜，那多半是代码或日志。
+        mimeType == "text/plain" && extension.isEmpty() -> "$stem.txt"
+        mimeType in setOf("text/csv", "text/comma-separated-values") -> "$stem.csv"
         else -> null
     }
 }

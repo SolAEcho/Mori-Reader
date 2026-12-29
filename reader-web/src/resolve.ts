@@ -1,6 +1,8 @@
 /** 书库里的地址：`/lib/{书库}/{相对路径}`，路径已编码。 */
 export const extensionOf = (path: string) => /\.([a-z0-9]+)$/i.exec(path)?.[1].toLowerCase() ?? ''
 export const isImage = (path: string) => /^(png|jpe?g|webp|gif|svg)$/.test(extensionOf(path))
+export const isSheet = (path: string) => /^(csv|tsv)$/.test(extensionOf(path))
+export const isPlain = (path: string) => extensionOf(path) === 'txt'
 export const isDiagram = (path: string) => /^(mmd|mermaid)$/.test(extensionOf(path))
 
 /**

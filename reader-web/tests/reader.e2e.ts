@@ -42,7 +42,7 @@ test('改字号、转横屏后仍停在同一段', async ({ page }) => {
   await page.goto(url)
   await readTo(page, 5000)
   const before = await snapshot(page)
-  const settings = { theme: 'paper', fontSize: 22, lineHeight: 1.85, margin: 22, remoteImages: true }
+  const settings = { theme: 'paper', font: 'system', fontSize: 22, lineHeight: 1.85, margin: 22, remoteImages: true }
   await page.evaluate((s) => (window as any).mori.receive({ t: 'settings', settings: s }), settings)
   await page.waitForTimeout(300)
   expect((await snapshot(page)).block).toBe(before.block)
@@ -164,13 +164,13 @@ test('窄表格排进屏幕，不需要滑动', async ({ page }) => {
 
 test('图表滚动到附近才画，换主题后重画，出错时显示源码', async ({ page }) => {
   await page.goto('/?bare&sample=obsidian')
-  await expect(page.locator('.diagram').first()).not.toHaveAttribute('data-state')
+  await expect(page.locator('.diagram').first()).not.toHaveAttribute('data-state', /.*/)
   await page.locator('.diagram').first().scrollIntoViewIfNeeded()
   await expect(page.locator('.diagram > svg')).toHaveCount(2)
   await page.locator('.diagram').last().scrollIntoViewIfNeeded()
   await expect(page.locator('.diagram[data-state=error]')).toContainText(']]')
   const before = await page.locator('.diagram > svg').first().evaluate((e) => e.outerHTML)
-  await page.evaluate(() => (window as any).mori.receive({ t: 'settings', settings: { theme: 'dark', fontSize: 16, lineHeight: 1.85, margin: 22, remoteImages: true } }))
+  await page.evaluate(() => (window as any).mori.receive({ t: 'settings', settings: { theme: 'dark', font: 'system', fontSize: 16, lineHeight: 1.85, margin: 22, remoteImages: true } }))
   await expect.poll(() => page.locator('.diagram > svg').first().evaluate((e) => e.outerHTML)).not.toBe(before)
 })
 
@@ -205,4 +205,72 @@ test('图表不使用旧版 WebView 不认识的颜色写法', async ({ page }) 
   await expect(page.locator('.diagram[data-state="done"]')).toHaveCount(7)
   const drawn = await page.locator('.diagram > svg').evaluateAll((all) => all.map((svg) => svg.outerHTML).join(''))
   expect(drawn).not.toMatch(/color-mix|\(from |var\(|#ffffff/)
+})
+
+test('CSV 显示成表格，纯文本原样显示', async ({ page }) => {
+  await page.goto('/?bare&sample=sheet.csv')
+  await expect(page.locator('th').first()).toHaveText('型号')
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+  await expect(page.locator('tbody tr').last().locator('td').last()).toHaveText('通用小信号管, 开关速度快')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(412)
+  await page.screenshot({ path: 'test-results/sheet.png' })
+  await page.goto('/?bare&sample=plain.txt')
+  await expect(page.locator('.plain').nth(1)).toContainText('*这里的星号* 和 <b>尖括号</b>')
+  await expect(page.locator('#article b')).toHaveCount(0)
+})
+
+test('长表格重新打开后回到同一行', async ({ page }) => {
+  const rows = Array.from({ length: 6000 }, (_, i) => `${i},第 ${i} 行,一些说明文字`)
+  await page.route('**/lib/0/long.csv', (r) => r.fulfill({ body: ['编号,名称,说明', ...rows].join('\n'), contentType: 'text/plain; charset=utf-8' }))
+  await page.goto('/?bare&sample=long.csv')
+  await expect(page.locator('.file-note')).toContainText('还有 1000 行')
+  await readTo(page, 60000)
+  const before = await snapshot(page)
+  expect(before.block).toBeGreaterThan(500)
+  await page.reload()
+  await page.waitForTimeout(800)
+  expect((await snapshot(page)).block).toBe(before.block)
+})
+
+test('从搜索结果打开时停在对应的那一处，并标出来', async ({ page }) => {
+  await serve(page, () => longDoc() + '\n\n> [!note]- 折叠\n> 藏在**折叠块**里的蓝鲸\n\n```js\nconst whale = 1\n```')
+  await page.goto(`${url}&find=${encodeURIComponent('用来撑开')}&line=${encodeURIComponent('第 43 段。这里是一些用来撑开高度的文字。')}`)
+  const found = page.locator('.found')
+  await expect(found).toHaveText('用来撑开')
+  await expect(found).toBeInViewport()
+  await expect(page.locator('p:has(.found)')).toContainText('第 43 段')
+  await page.goto(`${url}&find=${encodeURIComponent('蓝鲸')}&line=${encodeURIComponent('> 藏在**折叠块**里的蓝鲸')}`)
+  await expect(found).toBeInViewport()
+  // 代码着色之后标记仍在。
+  await page.goto(`${url}&find=WHALE&line=${encodeURIComponent('const whale = 1')}`)
+  await expect(page.locator('.hljs-keyword')).toBeVisible()
+  await expect(found).toHaveText('whale')
+})
+
+test('音量键翻页：一次将近一屏，能翻回来', async ({ page }) => {
+  await serve(page, () => longDoc())
+  await page.goto(url)
+  await page.waitForTimeout(400)
+  const turn = async (direction: number) => {
+    await page.evaluate((d) => (window as any).mori.receive({ t: 'page', direction: d }), direction)
+    await page.waitForTimeout(700)
+    return page.evaluate(() => scrollY)
+  }
+  const y = await turn(1)
+  expect(y).toBeGreaterThan(915 * 0.8)
+  expect(y).toBeLessThan(915)
+  expect(await turn(-1)).toBe(0)
+})
+
+test('换成思源宋体后仍停在同一段', async ({ page }) => {
+  await serve(page, () => longDoc())
+  await page.goto(url)
+  await readTo(page, 5000)
+  const before = await snapshot(page)
+  await page.evaluate((s) => (window as any).mori.receive({ t: 'settings', settings: s }), { theme: 'white', font: 'serif', fontSize: 16, lineHeight: 1.85, margin: 22, remoteImages: true })
+  await expect.poll(() => page.evaluate(() => [...document.fonts].filter((f) => f.family.includes('Noto Serif SC') && f.status === 'loaded').length)).toBeGreaterThan(0)
+  await page.waitForTimeout(500)
+  const top = await page.evaluate((b) => document.querySelector(`[data-block="${b}"]`)!.getBoundingClientRect().toJSON(), before.block)
+  expect(Math.abs(top.top + top.height * before.ratio)).toBeLessThan(3)
+  await page.screenshot({ path: 'test-results/serif.png' })
 })

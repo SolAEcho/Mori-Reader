@@ -1,9 +1,11 @@
 package com.mori.reader
 
+import android.annotation.SuppressLint
 import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -26,6 +28,9 @@ import com.mori.reader.data.MoriTheme
 import com.mori.reader.home.HomeScreen
 import com.mori.reader.home.HomeViewModel
 import com.mori.reader.library.FolderPickerScreen
+import com.mori.reader.reading.FindText
+import com.mori.reader.search.SearchViewModel
+import com.mori.reader.settings.LicensesScreen
 import com.mori.reader.reading.LooseException
 import com.mori.reader.reading.ReaderScreen
 import com.mori.reader.sync.WebDavScreen
@@ -39,6 +44,22 @@ import android.graphics.Color as AndroidColor
 class MainActivity : ComponentActivity() {
     /** 其他应用交来、还没打开的文件。 */
     private val incoming = MutableStateFlow<Uri?>(null)
+
+    /** 阅读页在允许音量键翻页时设置，参数 1 为向下，-1 为向上。 */
+    var turnPage: ((Int) -> Unit)? = null
+
+    // 这是 Activity 的公开方法，lint 因为父类的标注误报。
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val direction = when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_DOWN -> 1
+            KeyEvent.KEYCODE_VOLUME_UP -> -1
+            else -> return super.dispatchKeyEvent(event)
+        }
+        val turn = turnPage ?: return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_DOWN) turn(direction)
+        return true
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,7 +92,8 @@ class MainActivity : ComponentActivity() {
         }
         MoriReaderTheme(theme) {
             val nav = rememberNavController()
-            val home: HomeViewModel = viewModel { HomeViewModel(app.libraries, app.loose, app.sync) }
+            val home: HomeViewModel = viewModel { HomeViewModel(app.libraries, app.loose, app.sync, app.settings.filterNotNull()) }
+            val search: SearchViewModel = viewModel { SearchViewModel(app.libraries, app.settings.filterNotNull()) }
             LaunchedEffect(Unit) {
                 incoming.filterNotNull().collect { uri ->
                     incoming.value = null
@@ -88,13 +110,19 @@ class MainActivity : ComponentActivity() {
                 composable("home") {
                     HomeScreen(
                         model = home,
+                        search = search,
                         settings = settings,
                         onSettings = app::updateSettings,
                         onAddLibrary = { nav.navigate("picker") { launchSingleTop = true } },
                         onWebDav = { nav.navigate("webdav" + if (it == null) "" else "?library=$it") { launchSingleTop = true } },
-                        onOpen = { nav.navigate("reader/$it") { launchSingleTop = true } },
+                        onOpen = { id, find ->
+                            val query = if (find == null) "" else "?find=${Uri.encode(find.text)}&line=${Uri.encode(find.line)}"
+                            nav.navigate("reader/$id$query") { launchSingleTop = true }
+                        },
+                        onLicenses = { nav.navigate("licenses") { launchSingleTop = true } },
                     )
                 }
+                composable("licenses") { LicensesScreen { nav.popBackStack() } }
                 composable("picker") {
                     FolderPickerScreen(
                         onPicked = { folder ->
@@ -113,10 +141,12 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 composable(
-                    "reader/{id}?hash={hash}&external={external}",
+                    "reader/{id}?hash={hash}&find={find}&line={line}&external={external}",
                     arguments = listOf(
                         navArgument("id") { type = NavType.LongType },
                         navArgument("hash") { nullable = true },
+                        navArgument("find") { nullable = true },
+                        navArgument("line") { nullable = true },
                         navArgument("external") { type = NavType.BoolType; defaultValue = false },
                     ),
                 ) { entry ->
@@ -130,9 +160,10 @@ class MainActivity : ComponentActivity() {
                         app = app,
                         documentId = args.getLong("id"),
                         hash = args.getString("hash"),
+                        find = args.getString("find")?.let { FindText(it, args.getString("line").orEmpty()) },
                         settings = settings,
                         theme = theme,
-                        onOpen = { id, hash -> nav.navigate("reader/$id" + if (hash.isEmpty()) "" else "?hash=" + android.net.Uri.encode(hash)) },
+                        onOpen = { id, hash -> nav.navigate("reader/$id" + if (hash.isEmpty()) "" else "?hash=" + Uri.encode(hash)) },
                         onReplace = { id -> nav.navigate("reader/$id") { popUpTo("home") } },
                         onClose = { nav.popBackStack() },
                     )

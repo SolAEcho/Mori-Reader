@@ -1,10 +1,20 @@
 import org.gradle.process.ExecOperations
+import java.util.Properties
 import javax.inject.Inject
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.ksp)
+}
+
+// 正式签名放在仓库之外。没有这个文件时，release 版不签名。
+val signing = Properties().apply {
+    val file = File(System.getProperty("user.home"), ".mori-reader/keystore.properties")
+    if (file.exists()) {
+        file.reader().use(::load)
+        setProperty("storeFile", file.resolveSibling(getProperty("storeFile")).path)
+    }
 }
 
 android {
@@ -16,7 +26,15 @@ android {
         minSdk = 30
         targetSdk = 36
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "1.0.0"
+    }
+    signingConfigs {
+        if (signing.isNotEmpty()) create("release") {
+            storeFile = file(signing.getProperty("storeFile"))
+            storePassword = signing.getProperty("storePassword")
+            keyAlias = signing.getProperty("keyAlias")
+            keyPassword = signing.getProperty("keyPassword")
+        }
     }
     buildTypes {
         debug {
@@ -25,6 +43,7 @@ android {
         }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
             resValue("string", "app_name", "Mori Reader")
         }
     }
