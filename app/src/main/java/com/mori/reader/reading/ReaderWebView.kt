@@ -37,6 +37,10 @@ interface ReaderEvents {
     fun onDocumentLink(path: String, hash: String)
     fun onExternalLink(url: String)
     fun onNext()
+    fun onCopy(text: String)
+
+    /** 嵌入块的查看器打开或关闭。 */
+    fun onViewer(open: Boolean)
     fun onTap()
     fun onCrashed()
 }
@@ -88,6 +92,8 @@ class ReaderWebView(
     }
 
     fun goTo(id: String) = post(JSONObject().put("t", "goto").put("id", id))
+
+    fun closeViewer() = post(JSONObject().put("t", "closeViewer"))
 
     /** 取走最后的位置再销毁，避免丢掉停止滚动前后那一瞬间的进度。 */
     fun close() {
@@ -148,6 +154,8 @@ class ReaderWebView(
             "doc" -> events.onDocumentLink(m.optString("path"), m.optString("hash"))
             "external" -> events.onExternalLink(m.optString("url"))
             "next" -> events.onNext()
+            "copy" -> events.onCopy(m.optString("text"))
+            "viewer" -> events.onViewer(m.optBoolean("open"))
             "tap" -> events.onTap()
         }
     }

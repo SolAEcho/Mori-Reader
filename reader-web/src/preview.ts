@@ -3,7 +3,7 @@ import type { Incoming, Settings } from './bridge'
 /** 只在电脑浏览器里出现的预览控制条。 */
 export function start(receive: (m: Incoming) => void) {
   const params = new URLSearchParams(location.search)
-  const samples = Object.keys(import.meta.glob('../samples/*.md')).map((p) => p.split('/').pop()!.replace(/\.md$/, ''))
+  const samples = Object.keys(import.meta.glob(['../samples/*.md', '../samples/*.mmd', '../samples/img/*'], { query: '?url' })).map((p) => p.replace('../samples/', '').replace(/\.md$/, ''))
   const state = { sample: params.get('sample') ?? 'basic', theme: params.get('theme') ?? 'white', size: Number(params.get('size') ?? 16) }
   const key = () => `mori-preview:${state.sample}`
   const settings = (): Settings => ({
@@ -22,13 +22,14 @@ export function start(receive: (m: Incoming) => void) {
     receive({
       t: 'open',
       token: ++token,
-      url: `/lib/0/${encodeURIComponent(state.sample)}.md`,
+      url: `/lib/0/${state.sample.split('/').map(encodeURIComponent).join('/')}${/\.\w+$/.test(state.sample) ? '' : '.md'}`,
       position: JSON.parse(localStorage.getItem(key()) ?? 'null'),
       hash: null,
       next: '下一篇示例',
       settings: settings(),
     })
   addEventListener('scrollend', save)
+  addEventListener('pagehide', save)
 
   if (!params.has('bare')) {
     const bar = document.createElement('div')

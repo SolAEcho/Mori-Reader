@@ -1,5 +1,5 @@
 import { defineConfig, type Plugin } from 'vite'
-import { createReadStream, existsSync, statSync } from 'node:fs'
+import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 
 const csp =
@@ -19,6 +19,14 @@ const samplesPlugin: Plugin = {
   name: 'mori-samples',
   configureServer(server) {
     const root = resolve(import.meta.dirname, 'samples')
+    // 双链查找的简化版；正式规则在原生端的 LinkIndex。
+    server.middlewares.use('/resolve/0', (req, res) => {
+      const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).map((f) => f.split(sep).join('/'))
+      const targets = new URL(req.url ?? '', 'http://x').searchParams.getAll('t')
+      const find = (t: string) => files.find((f) => [t, t + '.md'].some((n) => f === n || f.endsWith('/' + n))) ?? null
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify(targets.map(find)))
+    })
     server.middlewares.use('/lib/0/', (req, res) => {
       const file = resolve(root, '.' + decodeURIComponent((req.url ?? '/').split('?')[0]))
       if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) {

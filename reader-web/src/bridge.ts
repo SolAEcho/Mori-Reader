@@ -18,7 +18,7 @@ export interface OpenMessage {
   settings: Settings
 }
 
-export type Incoming = OpenMessage | { t: 'settings'; settings: Settings } | { t: 'goto'; id: string }
+export type Incoming = OpenMessage | { t: 'settings'; settings: Settings } | { t: 'goto'; id: string } | { t: 'closeViewer' }
 
 export type Outgoing =
   | { t: 'ready' }
@@ -29,6 +29,9 @@ export type Outgoing =
   | { t: 'external'; url: string }
   | { t: 'next' }
   | { t: 'tap' }
+  | { t: 'copy'; text: string }
+  /** 查看器打开时，返回键先关闭它。 */
+  | { t: 'viewer'; open: boolean }
   | { t: 'error'; token: number; message: string }
 
 interface NativeBridge {

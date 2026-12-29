@@ -13,6 +13,10 @@ data class MoriColors(
     val line: Color,
     val accent: Color,
     val accentSoft: Color,
+    val info: Color,
+    val warn: Color,
+    val danger: Color,
+    val mark: Color,
 )
 
 val WhiteColors = MoriColors(
@@ -23,6 +27,10 @@ val WhiteColors = MoriColors(
     line = Color(0xFFE3E8E3),
     accent = Color(0xFF4A7559),
     accentSoft = Color(0xFFE8F0EA),
+    info = Color(0xFF3F6C8F),
+    warn = Color(0xFF8F6424),
+    danger = Color(0xFFA34B42),
+    mark = Color(0xFFE3EBC4),
 )
 
 val PaperColors = MoriColors(
@@ -33,6 +41,10 @@ val PaperColors = MoriColors(
     line = Color(0xFFE2D8C2),
     accent = Color(0xFF647240),
     accentSoft = Color(0xFFE9E5CC),
+    info = Color(0xFF4C6A80),
+    warn = Color(0xFF8A5F22),
+    danger = Color(0xFF9B4A3C),
+    mark = Color(0xFFE4DDA6),
 )
 
 val DarkColors = MoriColors(
@@ -43,4 +55,8 @@ val DarkColors = MoriColors(
     line = Color(0xFF2A2F2B),
     accent = Color(0xFF8DB89A),
     accentSoft = Color(0xFF233029),
+    info = Color(0xFF8AB0CC),
+    warn = Color(0xFFD0AC74),
+    danger = Color(0xFFD99288),
+    mark = Color(0xFF3E472B),
 )

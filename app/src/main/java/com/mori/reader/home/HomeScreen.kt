@@ -153,6 +153,7 @@ fun Hint(text: String, modifier: Modifier = Modifier) {
 private val pagePadding = PaddingValues(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 32.dp)
 
 private fun progressLabel(item: DocumentWithState): String = when {
+    Formats.isDiagram(item.document.path) -> ""
     item.finished == true -> "读完"
     item.percent != null && item.percent >= 0.01f -> "${(item.percent * 100).toInt()}%"
     else -> ""
@@ -160,11 +161,12 @@ private fun progressLabel(item: DocumentWithState): String = when {
 
 @Composable
 private fun ReadingTab(state: HomeState, actions: HomeActions, onBrowse: () -> Unit) {
-    if (state.current == null) return NoLibrary(actions.addLibrary)
+    if (state.current == null && state.recent.isEmpty()) return NoLibrary(actions.addLibrary)
+    val loose = remember(state.loose) { state.loose.mapTo(HashSet()) { it.document.id } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding) {
         item {
             ScreenTitle("在读")
-            Hint(state.current.name)
+            state.current?.let { Hint(it.name) }
         }
         val latest = state.recent.firstOrNull()
         if (latest == null) {
@@ -173,7 +175,7 @@ private fun ReadingTab(state: HomeState, actions: HomeActions, onBrowse: () -> U
                 Button(onBrowse) { Text("去书库看看") }
             }
         } else {
-            item { ContinueCard(latest) { actions.open(latest.document.id) } }
+            item { ContinueCard(latest, latest.document.id in loose) { actions.open(latest.document.id) } }
             val rest = state.recent.drop(1)
             if (rest.isNotEmpty()) item { Hint("最近打开", Modifier.padding(bottom = 4.dp)) }
             items(rest, key = { it.document.id }) { DocumentRow(it, 0, false) { actions.open(it.document.id) } }
@@ -182,7 +184,7 @@ private fun ReadingTab(state: HomeState, actions: HomeActions, onBrowse: () -> U
 }
 
 @Composable
-private fun ContinueCard(item: DocumentWithState, onClick: () -> Unit) {
+private fun ContinueCard(item: DocumentWithState, loose: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(18.dp)
     Column(
         Modifier.padding(top = 22.dp, bottom = 26.dp).fillMaxWidth().clip(shape)
@@ -195,10 +197,10 @@ private fun ContinueCard(item: DocumentWithState, onClick: () -> Unit) {
             fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
         Row {
-            Hint(item.document.folder.replace("/", " / "), Modifier.weight(1f))
+            Hint(if (loose) "从其他应用打开" else item.document.folder.replace("/", " / "), Modifier.weight(1f))
             Hint(progressLabel(item))
         }
-        Box(Modifier.padding(top = 12.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Mori.colors.line)) {
+        if (!Formats.isDiagram(item.document.path)) Box(Modifier.padding(top = 12.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Mori.colors.line)) {
             Box(Modifier.fillMaxWidth(if (item.finished == true) 1f else item.percent ?: 0f).height(3.dp).background(Mori.colors.accent))
         }
     }
@@ -221,7 +223,7 @@ private fun LibraryTab(state: HomeState, actions: HomeActions) {
     val current = state.current ?: return NoLibrary(actions.addLibrary)
     var choosing by remember { mutableStateOf(false) }
     val rows = remember(state.documents, state.expanded) { buildTree(state.documents, state.expanded) }
-    val latest = state.recent.firstOrNull()?.document?.id
+    val latest = state.documents.filter { it.openedAt != null }.maxByOrNull { it.openedAt!! }?.document?.id
     PullToRefreshBox(state.refreshing, actions.refresh, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding) {
             item(key = "title") {
@@ -325,7 +327,7 @@ private fun previewState(): HomeState {
         DocumentWithState(DocumentEntity(i.toLong(), 1, path, 1, 1), if (i == 0) 0.62f else null, i == 3, if (i in listOf(0, 1, 3)) 100L - i else null)
     }
     val library = LibraryEntity(1, "森の笔记", rootPath = "/storage/emulated/0/Notes", lastOpenedAt = 1)
-    return HomeState(listOf(library), library, docs, setOf("设计"))
+    return HomeState(listOf(library), library, docs, expanded = setOf("设计"))
 }
 
 @Composable

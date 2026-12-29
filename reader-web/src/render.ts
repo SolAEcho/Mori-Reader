@@ -3,7 +3,11 @@ import footnote from 'markdown-it-footnote'
 import taskLists from 'markdown-it-task-lists'
 import DOMPurify from 'dompurify'
 import { load as parseYaml } from 'js-yaml'
+import mark from 'markdown-it-mark'
 import { normalize, type BlockInfo } from './anchor'
+import { decorateCode } from './code'
+import { buildBlockIds, buildCallouts, obsidian, targetText } from './obsidian'
+import { extensionOf, isDiagram, isImage, resolveTargets } from './resolve'
 
 export interface TocItem {
   id: string
@@ -19,7 +23,7 @@ export interface Rendered {
 
 // breaks：与 Obsidian 的默认行为一致，单个换行也换行。
 const md = new MarkdownIt({ html: true, linkify: true, breaks: true })
-md.use(footnote).use(taskLists)
+md.use(footnote).use(taskLists).use(mark).use(obsidian)
 md.renderer.rules.table_open = () => '<div class="table-wrap"><table>\n'
 md.renderer.rules.table_close = () => '</table></div>\n'
 
@@ -112,36 +116,174 @@ function frontMatterNode(meta: Record<string, unknown> | null, raw: string): HTM
 
 export const slug = (text: string) => text.trim().toLowerCase().replace(/\s+/g, '-')
 
-export function renderInto(target: HTMLElement, source: string, base: string, allowRemote: boolean): Rendered {
-  const { meta, raw, body } = splitFrontMatter(source)
-  target.innerHTML = sanitize(md.render(body))
-  if (meta ? Object.keys(meta).length : raw) target.prepend(frontMatterNode(meta, raw))
+export interface RenderContext {
+  /** 文稿自己的地址，相对路径和双链都以它为准。 */
+  url: string
+  allowRemote: boolean
+}
 
-  for (const img of target.querySelectorAll('img')) {
+const folderOf = (url: string) => url.slice(0, url.lastIndexOf('/') + 1)
+
+function missing(text: string): HTMLElement {
+  return Object.assign(document.createElement('span'), { className: 'image-missing', textContent: text })
+}
+
+/** 换成应用能提供的地址；`![说明|300](a.png)` 里的数字是显示宽度。 */
+function prepareImages(root: ParentNode, base: string, allowRemote: boolean) {
+  for (const img of root.querySelectorAll('img')) {
+    if (img.dataset.source !== undefined) continue
     const src = img.getAttribute('src') ?? ''
+    const size = /^(.*?)\|?(\d{2,4})(?:x\d{1,4})?$/.exec(img.alt)
+    if (size && (img.alt.includes('|') || size[1] === '')) {
+      img.alt = size[1]
+      img.style.width = `${size[2]}px`
+    }
+    const remote = /^(https?:)?\/\//i.test(src)
     const resolved = resolveImage(src, base, allowRemote)
     img.removeAttribute('src')
     img.dataset.source = src
-    const fail = () => {
-      const box = document.createElement('span')
-      box.className = 'image-missing'
-      box.textContent = `图片无法显示：${img.alt || src.split('/').pop() || '未知'}`
-      img.replaceWith(box)
-    }
+    const name = img.alt || src.split('/').pop() || '未知'
+    const fail = () => img.replaceWith(missing(remote && !allowRemote ? `已关闭联网图片：${name}` : `图片无法显示：${name}`))
     if (resolved === null) fail()
     else {
       img.addEventListener('error', fail, { once: true })
       img.src = resolved
     }
   }
+}
+
+/** `文稿#一级#二级` 里只有最后一级用来定位。 */
+const splitTarget = (target: string) => {
+  const at = target.indexOf('#')
+  return at < 0 ? { file: target, hash: '' } : { file: target.slice(0, at).trim(), hash: target.slice(at + 1).split('#').pop()!.trim() }
+}
+
+async function fetchText(url: string): Promise<string | null> {
+  const response = await fetch(url)
+  return response.ok ? response.text() : null
+}
+
+/** 按 `^标记` 找到段落。 */
+export const findMark = (root: ParentNode, hash: string) =>
+  [...root.querySelectorAll<HTMLElement>('[data-mark]')].find((el) => el.dataset.mark === hash.slice(1))
+
+/** 只取某个标题下面的内容，用于 `![[文稿#标题]]`。 */
+function keepSection(root: HTMLElement, hash: string) {
+  if (hash.startsWith('^')) {
+    const el = findMark(root, hash)
+    if (el) root.replaceChildren(el)
+    return
+  }
+  const children = [...root.children]
+  const start = children.findIndex((el) => /^H[1-6]$/.test(el.tagName) && slug(el.textContent ?? '') === slug(hash))
+  if (start < 0) return
+  const level = children[start].tagName
+  const end = children.findIndex((el, i) => i > start && /^H[1-6]$/.test(el.tagName) && el.tagName <= level)
+  root.replaceChildren(...children.slice(start, end < 0 ? undefined : end))
+}
+
+async function buildEmbed(slot: HTMLElement, url: string | null, hash: string, context: RenderContext): Promise<HTMLElement> {
+  const target = slot.dataset.target!
+  const label = slot.dataset.label!
+  if (!url) return missing(`书库里没有：${target}`)
+  if (isImage(url)) {
+    const img = document.createElement('img')
+    const size = /^(\d{1,4})(?:x\d{1,4})?$/.exec(label)
+    img.alt = size ? '' : label
+    if (size) img.style.width = `${size[1]}px`
+    img.dataset.source = target
+    img.addEventListener('error', () => img.replaceWith(missing(`图片无法显示：${target}`)), { once: true })
+    img.src = url
+    return img
+  }
+  if (!isDiagram(url) && !/^(md|markdown)$/.test(extensionOf(url))) return missing(`不支持嵌入：${target}`)
+  const source = await fetchText(url)
+  if (source === null) return missing(`无法读取：${target}`)
+  const box = document.createElement('div')
+  if (isDiagram(url)) {
+    box.className = 'diagram'
+    box.append(Object.assign(document.createElement('pre'), { textContent: diagramSource(source) }))
+    return box
+  }
+  box.className = 'embed'
+  const title = Object.assign(document.createElement('a'), { className: 'embed-title', textContent: label || targetText(target), href: url + (hash ? '#' + encodeURIComponent(hash) : '') })
+  const body = document.createElement('div')
+  await buildContent(body, splitFrontMatter(source).body, { ...context, url }, false)
+  body.querySelectorAll('.footnotes, .footnotes-sep').forEach((el) => el.remove())
+  if (hash) keepSection(body, hash)
+  box.append(title, body)
+  return box
+}
+
+/** 有些 .mmd 文件把内容包在代码围栏里。 */
+export const diagramSource = (source: string) => /^\s*```+\s*mermaid[^\n]*\n([\s\S]*?)\n```+\s*$/.exec(source)?.[1] ?? source.replace(/^\uFEFF/, '')
+
+async function buildLinks(root: HTMLElement, context: RenderContext, expand: boolean) {
+  const slots = [...root.querySelectorAll<HTMLElement>('.embed-slot[data-target]')]
+  const links = [...root.querySelectorAll<HTMLElement>('a.wikilink[data-target]')]
+  if (!slots.length && !links.length) return
+  const found = await resolveTargets(context.url, [...slots, ...links].map((el) => splitTarget(el.dataset.target!).file))
+  for (const link of links) {
+    const { file, hash } = splitTarget(link.dataset.target!)
+    const url = file ? found.get(file) : ''
+    if (url == null) link.classList.add('unresolved')
+    else link.setAttribute('href', url + (hash ? '#' + encodeURIComponent(hash) : ''))
+  }
+  await Promise.all(
+    slots.map(async (slot) => {
+      const { file, hash } = splitTarget(slot.dataset.target!)
+      const url = found.get(file) ?? null
+      let el: HTMLElement
+      if (!expand && url && !isImage(url)) {
+        // 嵌入只展开一层，更深的显示为链接。
+        el = Object.assign(document.createElement('a'), { className: 'wikilink', textContent: slot.dataset.label || targetText(slot.dataset.target!), href: url })
+      } else el = await buildEmbed(slot, url, hash, context)
+      const parent = slot.parentElement!
+      // div 不能放在 p 里；独占一段时直接替换整段。
+      if (el.tagName === 'DIV' && parent.tagName === 'P' && parent.childNodes.length === 1) parent.replaceWith(el)
+      else slot.replaceWith(el)
+    }),
+  )
+}
+
+async function buildMath(root: ParentNode) {
+  const nodes = [...root.querySelectorAll<HTMLElement>('.math')]
+  if (!nodes.length) return
+  const [{ default: katex }] = await Promise.all([import('katex'), import('katex/dist/katex.min.css')])
+  for (const el of nodes) {
+    const tex = el.textContent ?? ''
+    el.dataset.source = tex
+    katex.render(tex, el, { displayMode: el.classList.contains('math-display'), throwOnError: false, errorColor: 'var(--danger)', trust: false, strict: 'ignore' })
+  }
+}
+
+async function buildContent(root: HTMLElement, body: string, context: RenderContext, expand: boolean) {
+  root.innerHTML = sanitize(md.render(body))
+  buildCallouts(root)
+  buildBlockIds(root)
+  prepareImages(root, folderOf(context.url), context.allowRemote)
+  await buildLinks(root, context, expand)
+}
+
+export async function renderInto(target: HTMLElement, source: string, context: RenderContext): Promise<Rendered> {
+  const { meta, raw, body } = splitFrontMatter(source)
+  // 先在页面外准备好，避免读者看到半成品。
+  const draft = document.createElement('div')
+  await buildContent(draft, body, context, true)
+  await buildMath(draft)
+  if (meta ? Object.keys(meta).length : raw) draft.prepend(frontMatterNode(meta, raw))
 
   const toc: TocItem[] = []
-  target.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6').forEach((h, i) => {
+  draft.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6').forEach((h, i) => {
+    if (h.closest('.embed')) return
     h.id = `h-${i}`
     toc.push({ id: h.id, level: Number(h.tagName[1]), text: h.textContent?.trim() ?? '' })
   })
 
-  const { blocks, infos } = collectBlocks(target)
+  const { blocks, infos } = collectBlocks(draft)
+  // 工具按钮在记下段落文字之后再加，不影响定位。
+  decorateCode(draft)
+  target.replaceChildren(...draft.childNodes)
   return { toc, blocks, infos }
 }
 

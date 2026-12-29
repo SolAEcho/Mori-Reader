@@ -6,7 +6,7 @@
 - 术语：[GLOSSARY.md](GLOSSARY.md)
 - 决策记录：[docs/adr/](docs/adr/)
 
-当前进度：第 1 步"能读"。
+当前进度：第 2 步"好读"。
 
 ## 准备
 

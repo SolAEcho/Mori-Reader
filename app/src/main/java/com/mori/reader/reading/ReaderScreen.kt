@@ -1,10 +1,14 @@
 package com.mori.reader.reading
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.view.WindowManager
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -60,6 +64,7 @@ import com.mori.reader.BuildConfig
 import com.mori.reader.MoriApp
 import com.mori.reader.data.AppSettings
 import com.mori.reader.data.MoriTheme
+import com.mori.reader.library.Formats
 import com.mori.reader.library.nextInFolder
 import com.mori.reader.settings.TextSettings
 import com.mori.reader.settings.ThemeSettings
@@ -124,6 +129,7 @@ private fun Reader(
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var toc by remember { mutableStateOf(emptyList<TocItem>()) }
     var percent by remember { mutableFloatStateOf(opened.state.percent) }
+    var viewing by remember { mutableStateOf(false) }
     var activity by remember { mutableIntStateOf(0) }
     val currentSettings by rememberUpdatedState(settings)
 
@@ -144,7 +150,12 @@ private fun Reader(
             override fun onDocumentLink(path: String, hash: String) {
                 val prefix = "/lib/${opened.library.id}/"
                 app.scope.launch {
-                    val target = if (path.startsWith(prefix)) app.reading.find(opened.library.id, path.removePrefix(prefix)) else null
+                    val wanted = if (path.startsWith(prefix)) path.removePrefix(prefix) else path
+                    val target = app.reading.find(opened.library.id, wanted)
+                        // 链接可能省略了扩展名，或者只写了文件名。
+                        ?: app.libraries.links(opened.library.id)
+                            .run { find(opened.document.path, wanted) ?: find(opened.document.path, wanted.substringAfterLast('/')) }
+                            ?.let { app.reading.find(opened.library.id, it) }
                     if (target != null) onOpen(target.id, hash)
                     else Toast.makeText(context, "书库里没有这篇文稿", Toast.LENGTH_SHORT).show()
                 }
@@ -155,9 +166,15 @@ private fun Reader(
             }
             override fun onNext() { loaded.nextId?.let(onReplace) }
             override fun onTap() { bars = !bars; activity++ }
+            override fun onCopy(text: String) {
+                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Mori Reader", text))
+                // 安卓 13 起系统自己会提示。
+                if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+            }
+            override fun onViewer(open: Boolean) { viewing = open; activity++ }
             override fun onCrashed() = onCrashed()
         }
-        val server = ContentServer(context, app.reading, app.remoteImages, BuildConfig.DEBUG && settings.devServer) { currentSettings.remoteImages }
+        val server = ContentServer(context, app.reading, app.libraries, app.remoteImages, BuildConfig.DEBUG && settings.devServer) { currentSettings.remoteImages }
         ReaderWebView(context, server, events).apply {
             setBackgroundColor(theme.colors().bg.toArgb())
             open(OpenRequest(ReaderWebView.documentUrl(opened.library.id, opened.document.path), opened.state.position, hash, loaded.nextTitle))
@@ -179,13 +196,15 @@ private fun Reader(
     }
     DisposableEffect(Unit) { onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) } }
 
+    BackHandler(viewing) { web.closeViewer() }
+
     Box(Modifier.fillMaxSize()) {
         AndroidView(
             { web },
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
         )
-        AnimatedVisibility(bars, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it }, exit = slideOutVertically { it }) {
-            ReaderBar(percent, toc.isNotEmpty()) { sheet = it }
+        AnimatedVisibility(bars && !viewing, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it }, exit = slideOutVertically { it }) {
+            ReaderBar(percent.takeUnless { Formats.isDiagram(opened.document.path) }, toc.isNotEmpty()) { sheet = it }
         }
     }
     sheet?.let { current ->
@@ -194,7 +213,7 @@ private fun Reader(
 }
 
 @Composable
-private fun ReaderBar(percent: Float, hasContents: Boolean, onSheet: (Sheet) -> Unit) {
+private fun ReaderBar(percent: Float?, hasContents: Boolean, onSheet: (Sheet) -> Unit) {
     Column(Modifier.background(Mori.colors.surface)) {
         HorizontalDivider(color = Mori.colors.line)
         Row(
@@ -204,7 +223,7 @@ private fun ReaderBar(percent: Float, hasContents: Boolean, onSheet: (Sheet) -> 
             BarButton(MoriIcons.Contents, "目录", Modifier.weight(1f), hasContents) { onSheet(Sheet.Contents) }
             BarButton(MoriIcons.Text, "字体", Modifier.weight(1f)) { onSheet(Sheet.Text) }
             BarButton(MoriIcons.Theme, "主题", Modifier.weight(1f)) { onSheet(Sheet.Theme) }
-            Box(Modifier.weight(1f), Alignment.Center) { Text("${(percent * 100).toInt()}%", color = Mori.colors.muted, fontSize = 14.sp) }
+            if (percent != null) Box(Modifier.weight(1f), Alignment.Center) { Text("${(percent * 100).toInt()}%", color = Mori.colors.muted, fontSize = 14.sp) }
         }
     }
 }

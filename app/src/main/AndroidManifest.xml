@@ -25,6 +25,18 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- 从其他应用打开单个文件。很多应用把 md 文件标成纯文本或未知类型，格式由应用再判断。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="text/markdown" />
+                <data android:mimeType="text/x-markdown" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="application/octet-stream" />
+                <!-- 安卓自带的类型表把 .mmd 归为化学文件 -->
+                <data android:mimeType="chemical/x-macromodel-input" />
+            </intent-filter>
         </activity>
     </application>
 </manifest>

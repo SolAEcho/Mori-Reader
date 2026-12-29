@@ -5,8 +5,10 @@ import android.net.Uri
 import android.webkit.WebResourceResponse
 import androidx.webkit.WebViewAssetLoader
 import com.mori.reader.library.Formats
+import com.mori.reader.library.LibraryRepository
 import com.mori.reader.library.resolveInside
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
@@ -18,6 +20,7 @@ import java.io.InputStream
 class ContentServer(
     context: Context,
     private val reading: ReadingRepository,
+    private val libraries: LibraryRepository,
     private val remoteImages: RemoteImages,
     private val devServer: Boolean,
     private val allowRemote: () -> Boolean,
@@ -35,6 +38,7 @@ class ContentServer(
         val segments = url.pathSegments
         return when (segments.firstOrNull()) {
             "lib" -> library(segments)
+            "resolve" -> resolve(segments.getOrNull(1)?.toLongOrNull(), url)
             "remote" -> remote(url.getQueryParameter("u"))
             else -> if (devServer) null else assets.shouldInterceptRequest(url) ?: empty(404)
         }
@@ -52,6 +56,15 @@ class ContentServer(
             extension in Formats.core -> text(file)
             else -> empty(403)
         }
+    }
+
+    /** 查找双链目标：`/resolve/{书库}?from=当前文稿&t=目标&t=目标`，按顺序返回路径，找不到为 null。 */
+    private fun resolve(id: Long?, url: Uri): WebResourceResponse {
+        if (id == null) return empty(404)
+        val index = runBlocking { libraries.links(id) }
+        val from = url.getQueryParameter("from").orEmpty()
+        val found = JSONArray(url.getQueryParameters("t").map { index.find(from, it) })
+        return ok("application/json", "utf-8", ByteArrayInputStream(found.toString().toByteArray()))
     }
 
     private fun text(file: File): WebResourceResponse {

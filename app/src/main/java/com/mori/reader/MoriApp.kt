@@ -7,6 +7,7 @@ import com.mori.reader.data.AppSettings
 import com.mori.reader.data.MoriDatabase
 import com.mori.reader.data.SettingsStore
 import com.mori.reader.library.LibraryRepository
+import com.mori.reader.reading.LooseDocuments
 import com.mori.reader.reading.ReadingRepository
 import com.mori.reader.reading.RemoteImages
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +28,7 @@ class MoriApp : Application() {
 
     val libraries by lazy { LibraryRepository(database) }
     val reading by lazy { ReadingRepository(database) }
+    val loose by lazy { LooseDocuments(database, contentResolver, filesDir.resolve("loose")) }
     val remoteImages by lazy { RemoteImages(cacheDir.resolve("remote-images")) }
 
     /** 为空表示还没从磁盘读出来，此时界面先不绘制，避免主题闪烁。 */
@@ -40,5 +42,6 @@ class MoriApp : Application() {
     override fun onCreate() {
         super.onCreate()
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        scope.launch { loose.cleanUp() }
     }
 }

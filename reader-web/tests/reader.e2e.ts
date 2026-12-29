@@ -103,3 +103,106 @@ for (const theme of ['white', 'paper', 'dark']) {
     await page.screenshot({ path: `test-results/basic-${theme}.png`, fullPage: true })
   })
 }
+
+const box = (page: Page) => page.evaluate(() => {
+  const r = document.querySelector('.viewer-item')!.getBoundingClientRect()
+  return { x: r.x, y: r.y, w: r.width, h: r.height }
+})
+/** 用真实的多点触摸事件模拟双指捏合。 */
+async function pinch(page: Page, from: number, to: number, y = 450) {
+  const cdp = await page.context().newCDPSession(page)
+  const points = (d: number) => [{ x: 206 - d, y, id: 1 }, { x: 206 + d, y, id: 2 }]
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points(from) })
+  for (let i = 1; i <= 10; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points(from + ((to - from) * i) / 10) })
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await page.waitForTimeout(350)
+}
+
+test('点图片打开查看器：缩放、双击、旋转、关闭', async ({ page }) => {
+  await page.goto('/?bare&sample=basic')
+  await page.locator('#article img').first().click()
+  await expect(page.locator('.viewer')).toBeVisible()
+  const first = await box(page)
+  expect(first.w).toBeLessThanOrEqual(412)
+  await pinch(page, 50, 150)
+  const big = await box(page)
+  expect(big.w / first.w).toBeGreaterThan(2.5)
+  // 捏合中心是屏幕中央，放大后内容仍应围绕那里。
+  expect(big.x).toBeLessThan(0)
+  expect(big.x + big.w).toBeGreaterThan(412)
+  await page.locator('.viewer-stage').dblclick({ position: { x: 200, y: 400 } })
+  await page.waitForTimeout(350)
+  expect((await box(page)).w).toBeCloseTo(first.w, 0)
+  await page.getByLabel('旋转 90 度').click()
+  const turned = await box(page)
+  expect(turned.w < turned.h).toBe(first.w > first.h)
+  await page.getByLabel('关闭').click()
+  await expect(page.locator('.viewer')).toBeHidden()
+})
+
+test('宽表格整表左右滑动，点开后可以横过来看', async ({ page }) => {
+  await page.goto('/?bare&sample=wide-table')
+  const wrap = page.locator('.table-wrap')
+  await expect(wrap).toHaveClass(/wide/)
+  await expect(wrap).toHaveClass(/more/)
+  await wrap.evaluate((w) => (w.scrollLeft = 9999))
+  await expect(wrap).not.toHaveClass(/more/)
+  // 第一列跟着一起滑走，不固定。
+  expect(await page.locator('td').first().evaluate((c) => c.getBoundingClientRect().right)).toBeLessThan(0)
+  await wrap.evaluate((w) => (w.scrollLeft = 0))
+  await page.locator('td').first().click()
+  await page.getByLabel('旋转 90 度').click()
+  const r = await box(page)
+  expect(r.h).toBeGreaterThan(r.w)
+  await page.screenshot({ path: 'test-results/viewer-table.png' })
+})
+
+test('窄表格排进屏幕，不需要滑动', async ({ page }) => {
+  await page.goto('/?bare&sample=basic')
+  await expect(page.locator('.table-wrap')).not.toHaveClass(/wide/)
+})
+
+test('图表滚动到附近才画，换主题后重画，出错时显示源码', async ({ page }) => {
+  await page.goto('/?bare&sample=obsidian')
+  await expect(page.locator('.diagram').first()).not.toHaveAttribute('data-state')
+  await page.locator('.diagram').first().scrollIntoViewIfNeeded()
+  await expect(page.locator('.diagram > svg')).toHaveCount(2)
+  await page.locator('.diagram').last().scrollIntoViewIfNeeded()
+  await expect(page.locator('.diagram[data-state=error]')).toContainText(']]')
+  const before = await page.locator('.diagram > svg').first().evaluate((e) => e.outerHTML)
+  await page.evaluate(() => (window as any).mori.receive({ t: 'settings', settings: { theme: 'dark', fontSize: 16, lineHeight: 1.85, margin: 22, remoteImages: true } }))
+  await expect.poll(() => page.locator('.diagram > svg').first().evaluate((e) => e.outerHTML)).not.toBe(before)
+})
+
+test('图表文稿直接全屏显示，并记住缩放和位置', async ({ page }) => {
+  await page.goto('/?bare&sample=flow.mmd')
+  await expect(page.locator('.viewer-item svg')).toBeVisible()
+  await pinch(page, 60, 140)
+  await page.mouse.move(200, 500)
+  const before = await box(page)
+  await page.reload()
+  await expect(page.locator('.viewer-item svg')).toBeVisible()
+  const after = await box(page)
+  for (const k of ['x', 'y', 'w', 'h'] as const) expect(Math.abs(after[k] - before[k])).toBeLessThan(2)
+})
+
+for (const theme of ['white', 'paper', 'dark']) {
+  test(`语法与图表截图 ${theme}`, async ({ page }) => {
+    await page.goto(`/?bare&sample=obsidian&theme=${theme}`)
+    await page.locator('.diagram').last().scrollIntoViewIfNeeded()
+    await expect(page.locator('.diagram[data-state]')).toHaveCount(3)
+    await page.waitForTimeout(400)
+    await page.screenshot({ path: `test-results/obsidian-${theme}.png`, fullPage: true })
+    await page.goto(`/?bare&sample=flow.mmd&theme=${theme}`)
+    await expect(page.locator('.viewer-item svg')).toBeVisible()
+    await page.screenshot({ path: `test-results/flow-${theme}.png` })
+  })
+}
+
+test('图表不使用旧版 WebView 不认识的颜色写法', async ({ page }) => {
+  await page.setViewportSize({ width: 412, height: 6000 })
+  await page.goto('/?bare&sample=diagrams&theme=dark')
+  await expect(page.locator('.diagram[data-state="done"]')).toHaveCount(7)
+  const drawn = await page.locator('.diagram > svg').evaluateAll((all) => all.map((svg) => svg.outerHTML).join(''))
+  expect(drawn).not.toMatch(/color-mix|\(from |var\(|#ffffff/)
+})

@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 fun sha256(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")
@@ -27,6 +28,7 @@ fun sha256(file: File): String {
 
 class LibraryRepository(private val db: MoriDatabase) {
     private val scanning = Mutex()
+    private val links = ConcurrentHashMap<Long, LinkIndex>()
     val libraries = db.libraries().observeAll()
 
     fun documents(libraryId: Long) = db.documents().observe(libraryId)
@@ -49,6 +51,13 @@ class LibraryRepository(private val db: MoriDatabase) {
     /** 只移除记录，不碰文件。 */
     suspend fun remove(id: Long) = db.libraries().delete(id)
 
+    /** 双链索引。刷新书库时顺便重建；还没刷新过就现扫一遍。 */
+    suspend fun links(libraryId: Long): LinkIndex = links[libraryId] ?: withContext(Dispatchers.IO) {
+        val library = db.libraries().get(libraryId)
+        if (library == null || library.type == LibraryEntity.TYPE_LOOSE) return@withContext LinkIndex(emptyList())
+        LinkIndex(LibraryScanner(File(library.rootPath)).files().map { it.path }.toList()).also { links[libraryId] = it }
+    }
+
     suspend fun refresh(libraryId: Long) = scanning.withLock {
         withContext(Dispatchers.IO) {
             val library = db.libraries().get(libraryId) ?: return@withContext
@@ -59,11 +68,13 @@ class LibraryRepository(private val db: MoriDatabase) {
             val known = db.documents().all(libraryId)
             val scanner = LibraryScanner(root)
             val scanned = mutableListOf<ScannedFile>()
-            scanner.files().chunked(200).forEach { batch ->
+            val linkable = mutableListOf<String>()
+            scanner.files().onEach { linkable += it.path }.filter { Formats.extension(it.path) in Formats.core }.chunked(200).forEach { batch ->
                 scanned += batch
                 // 首次扫描边扫边显示；之后要等全部扫完才能判断改名。
                 if (known.isEmpty()) db.documents().insert(batch.map { DocumentEntity(libraryId = libraryId, path = it.path, size = it.size, modifiedAt = it.modifiedAt) })
             }
+            links[libraryId] = LinkIndex(linkable)
             if (known.isEmpty()) return@withContext
 
             val now = System.currentTimeMillis()

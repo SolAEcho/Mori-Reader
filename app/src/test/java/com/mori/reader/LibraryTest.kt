@@ -2,7 +2,9 @@ package com.mori.reader
 
 import com.mori.reader.data.DocumentEntity
 import com.mori.reader.data.DocumentWithState
+import com.mori.reader.library.Formats
 import com.mori.reader.library.LibraryScanner
+import com.mori.reader.library.LinkIndex
 import com.mori.reader.library.NaturalOrder
 import com.mori.reader.library.ScannedFile
 import com.mori.reader.library.TreeRow
@@ -11,6 +13,7 @@ import com.mori.reader.library.diffLibrary
 import com.mori.reader.library.nextInFolder
 import com.mori.reader.library.resolveInside
 import com.mori.reader.reading.decodeText
+import com.mori.reader.reading.looseFileName
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -43,7 +46,7 @@ class LibraryTest {
     @Test
     fun 扫描包含隐藏文件夹并跳过名单() {
         listOf("a.md", ".claude/b.md", ".git/c.md", "node_modules/d.md", "图/e.MMD", "图/f.png", ".trash/g.md").forEach { file(it) }
-        val found = LibraryScanner(temp.root).files().map { it.path }.toSet()
+        val found = LibraryScanner(temp.root, extensions = Formats.core).files().map { it.path }.toSet()
         assertEquals(setOf("a.md", ".claude/b.md", "图/e.MMD"), found)
     }
 
@@ -99,6 +102,33 @@ class LibraryTest {
         })
         assertEquals("设计/第10章.md", nextInFolder(items, items[2])?.document?.path)
         assertNull(nextInFolder(items, items[1]))
+    }
+
+    @Test
+    fun 双链查找() {
+        val index = LinkIndex(listOf("笔记/计划.md", "计划.md", "图/计划.png", "笔记/子/深.md", "归档/旧/深.md", "图/Hill.PNG", "笔记/a.b.md", "图/流程.mmd"))
+        assertEquals("计划.md", index.find("笔记/x.md", "计划"))
+        assertEquals("笔记/计划.md", index.find("笔记/x.md", "./计划"))
+        assertEquals("计划.md", index.find("笔记/x.md", "../计划.md"))
+        assertNull(index.find("x.md", "../计划.md"))
+        assertEquals("笔记/子/深.md", index.find("笔记/子/y.md", "深"))
+        assertEquals("归档/旧/深.md", index.find("x.md", "旧/深"))
+        assertEquals("图/Hill.PNG", index.find("x.md", "hill.png"))
+        assertEquals("笔记/a.b.md", index.find("x.md", "a.b"))
+        assertEquals("图/流程.mmd", index.find("x.md", "流程"))
+        assertNull(index.find("x.md", "划"))
+        assertNull(index.find("x.md", " "))
+    }
+
+    @Test
+    fun 散篇文件名() {
+        assertEquals("周报.md", looseFileName("周报.md", "application/octet-stream"))
+        assertEquals("图.mmd", looseFileName("图.MMD", null))
+        assertEquals("周报.md", looseFileName("周报", "text/markdown"))
+        assertEquals("_.._x.md", looseFileName("../../x.md", null))
+        assertEquals("未命名.md", looseFileName(null, "text/markdown"))
+        assertNull(looseFileName("程序.apk", "application/octet-stream"))
+        assertNull(looseFileName("说明.txt", "text/plain"))
     }
 
     @Test

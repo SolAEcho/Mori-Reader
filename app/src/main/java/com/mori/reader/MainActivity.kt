@@ -1,8 +1,13 @@
 package com.mori.reader
 
+import android.content.ContentResolver
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -21,16 +26,35 @@ import com.mori.reader.data.MoriTheme
 import com.mori.reader.home.HomeScreen
 import com.mori.reader.home.HomeViewModel
 import com.mori.reader.library.FolderPickerScreen
+import com.mori.reader.reading.LooseException
 import com.mori.reader.reading.ReaderScreen
 import com.mori.reader.ui.theme.MoriReaderTheme
 import com.mori.reader.ui.theme.colors
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import java.io.IOException
 import android.graphics.Color as AndroidColor
 
 class MainActivity : ComponentActivity() {
+    /** 其他应用交来、还没打开的文件。 */
+    private val incoming = MutableStateFlow<Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) receive(intent)
         setContent { App(application as MoriApp) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receive(intent)
+    }
+
+    private fun receive(intent: Intent) {
+        // 从最近任务恢复时会重复收到旧的请求。
+        if (intent.action != Intent.ACTION_VIEW || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        incoming.value = intent.data?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }
     }
 
     @Composable
@@ -46,7 +70,19 @@ class MainActivity : ComponentActivity() {
         }
         MoriReaderTheme(theme) {
             val nav = rememberNavController()
-            val home: HomeViewModel = viewModel { HomeViewModel(app.libraries) }
+            val home: HomeViewModel = viewModel { HomeViewModel(app.libraries, app.loose) }
+            LaunchedEffect(Unit) {
+                incoming.filterNotNull().collect { uri ->
+                    incoming.value = null
+                    try {
+                        nav.navigate("reader/${app.loose.import(uri)}?external=true")
+                    } catch (e: LooseException) {
+                        Toast.makeText(app, e.message, Toast.LENGTH_LONG).show()
+                    } catch (e: IOException) {
+                        Toast.makeText(app, "无法打开这个文件", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
             NavHost(nav, startDestination = "home") {
                 composable("home") {
                     HomeScreen(
@@ -67,13 +103,19 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 composable(
-                    "reader/{id}?hash={hash}",
+                    "reader/{id}?hash={hash}&external={external}",
                     arguments = listOf(
                         navArgument("id") { type = NavType.LongType },
                         navArgument("hash") { nullable = true },
+                        navArgument("external") { type = NavType.BoolType; defaultValue = false },
                     ),
                 ) { entry ->
                     val args = entry.arguments!!
+                    // 从其他应用打开的，返回时回到那个应用。
+                    BackHandler(args.getBoolean("external")) {
+                        nav.popBackStack()
+                        moveTaskToBack(true)
+                    }
                     ReaderScreen(
                         app = app,
                         documentId = args.getLong("id"),

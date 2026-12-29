@@ -20,7 +20,7 @@ data class DocumentWithState(
 
 @Dao
 interface LibraryDao {
-    @Query("SELECT * FROM library ORDER BY lastOpenedAt DESC")
+    @Query("SELECT * FROM library WHERE type != 'loose' ORDER BY lastOpenedAt DESC")
     fun observeAll(): Flow<List<LibraryEntity>>
 
     @Query("SELECT * FROM library WHERE id = :id")
@@ -46,6 +46,12 @@ interface DocumentDao {
             "LEFT JOIN reading_state s ON s.documentId = d.id WHERE d.libraryId = :libraryId AND d.missingSince IS NULL",
     )
     fun observe(libraryId: Long): Flow<List<DocumentWithState>>
+
+    @Query(
+        "SELECT d.*, s.percent AS percent, s.finished AS finished, s.lastOpenedAt AS openedAt FROM document d " +
+            "JOIN library l ON l.id = d.libraryId JOIN reading_state s ON s.documentId = d.id WHERE l.type = 'loose'",
+    )
+    fun observeLoose(): Flow<List<DocumentWithState>>
 
     @Query("SELECT * FROM document WHERE libraryId = :libraryId")
     suspend fun all(libraryId: Long): List<DocumentEntity>

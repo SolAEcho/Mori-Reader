@@ -16,6 +16,9 @@ data class LibraryEntity(
 ) {
     companion object {
         const val TYPE_LOCAL = "local"
+
+        /** 收纳散篇的隐藏书库，不出现在书库列表里。 */
+        const val TYPE_LOOSE = "loose"
     }
 }
 
