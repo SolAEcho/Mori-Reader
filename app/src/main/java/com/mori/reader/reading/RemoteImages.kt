@@ -15,10 +15,11 @@ class RemoteImages(cacheDir: File) {
         .cache(Cache(cacheDir, 200L * 1024 * 1024))
         .connectTimeout(10, TimeUnit.SECONDS)
         .callTimeout(40, TimeUnit.SECONDS)
+        .followSslRedirects(false)
         .build()
 
     fun load(address: String): Image? {
-        // 应用不允许明文请求，http 图片改用 https 尝试。
+        // 图片不走明文请求，http 图片改用 https 尝试。
         val url = address.replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://").toHttpUrlOrNull() ?: return null
         if (!url.isHttps) return null
         return runCatching {

@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,6 +48,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,14 +62,17 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mori.reader.BuildConfig
 import com.mori.reader.MoriApp
 import com.mori.reader.data.AppSettings
 import com.mori.reader.data.MoriTheme
+import com.mori.reader.data.SyncEntryEntity
 import com.mori.reader.library.Formats
 import com.mori.reader.library.nextInFolder
 import com.mori.reader.settings.TextSettings
 import com.mori.reader.settings.ThemeSettings
+import com.mori.reader.sync.SyncException
 import com.mori.reader.ui.MoriIcons
 import com.mori.reader.ui.theme.Mori
 import com.mori.reader.ui.theme.colors
@@ -77,7 +82,7 @@ import kotlinx.coroutines.launch
 
 private const val KEEP_AWAKE_MS = 10L * 60 * 1000
 
-private class Loaded(val opened: OpenedDocument, val nextId: Long?, val nextTitle: String?)
+private class Loaded(val opened: OpenedDocument, val nextId: Long?, val nextTitle: String?, val large: SyncEntryEntity?)
 
 private enum class Sheet { Contents, Text, Theme }
 
@@ -103,11 +108,17 @@ fun ReaderScreen(
         }
         val siblings = app.libraries.documents(opened.library.id).first()
         val next = siblings.find { it.document.id == documentId }?.let { nextInFolder(siblings, it) }?.document
-        value = Loaded(opened, next?.id, next?.title)
-        app.scope.launch { app.reading.remember(opened) }
+        val large = if (opened.file.isFile) null else app.sync.largeFile(opened.library.id, opened.document.path)
+        value = Loaded(opened, next?.id, next?.title, large)
+        if (large == null) app.scope.launch { app.reading.remember(opened) }
     }
     Box(Modifier.fillMaxSize().background(Mori.colors.bg)) {
-        loaded?.let { key(it) { Reader(app, it, hash, settings, theme, onOpen, onReplace) { attempt++ } } }
+        loaded?.let {
+            key(it) {
+                if (it.large != null) LargeFile(app, it.large) { attempt++ }
+                else Reader(app, it, hash, settings, theme, onOpen, onReplace) { attempt++ }
+            }
+        }
     }
 }
 
@@ -120,7 +131,7 @@ private fun Reader(
     theme: MoriTheme,
     onOpen: (Long, String) -> Unit,
     onReplace: (Long) -> Unit,
-    onCrashed: () -> Unit,
+    onReload: () -> Unit,
 ) {
     val context = LocalContext.current
     val opened = loaded.opened
@@ -172,7 +183,7 @@ private fun Reader(
                 if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
             }
             override fun onViewer(open: Boolean) { viewing = open; activity++ }
-            override fun onCrashed() = onCrashed()
+            override fun onCrashed() = onReload()
         }
         val server = ContentServer(context, app.reading, app.libraries, app.remoteImages, BuildConfig.DEBUG && settings.devServer) { currentSettings.remoteImages }
         ReaderWebView(context, server, events).apply {
@@ -196,6 +207,7 @@ private fun Reader(
     }
     DisposableEffect(Unit) { onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) } }
 
+    val changed by remember { app.reading.changed(opened) }.collectAsStateWithLifecycle(false)
     BackHandler(viewing) { web.closeViewer() }
 
     Box(Modifier.fillMaxSize()) {
@@ -207,8 +219,44 @@ private fun Reader(
             ReaderBar(percent.takeUnless { Formats.isDiagram(opened.document.path) }, toc.isNotEmpty()) { sheet = it }
         }
     }
+    if (changed && !viewing) {
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), Alignment.TopCenter) {
+            Button(onReload, Modifier.padding(top = 10.dp)) { Text("内容已更新，点此刷新") }
+        }
+    }
     sheet?.let { current ->
         ReaderSheet(current, toc, settings, app::updateSettings, onGoTo = { web.goTo(it) }) { sheet = null }
+    }
+}
+
+/** 太大而没有随同步下载的文件，由用户决定是否下载。 */
+@Composable
+private fun LargeFile(app: MoriApp, entry: SyncEntryEntity, onReady: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var received by remember { mutableStateOf<Long?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    fun size(bytes: Long) = "${bytes / (1024 * 1024)} MB"
+    // 文本超过上限，下载了也打不开。
+    val openable = Formats.extension(entry.path) in Formats.images
+    Column(Modifier.fillMaxSize().padding(36.dp), Arrangement.spacedBy(16.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+        Text(entry.path.substringAfterLast('/'), color = Mori.colors.text, fontSize = 18.sp)
+        Text(error ?: "这个文件有 ${size(entry.size)}，" + if (openable) "没有随书库一起下载。" else "太大了，无法打开。", color = Mori.colors.muted, fontSize = 14.sp)
+        if (openable) Button(
+            {
+                received = 0
+                error = null
+                scope.launch {
+                    try {
+                        app.sync.fetch(entry) { received = it }
+                        onReady()
+                    } catch (e: SyncException) {
+                        error = e.message
+                        received = null
+                    }
+                }
+            },
+            enabled = received == null,
+        ) { Text(received?.let { "正在下载 ${size(it)}" } ?: "下载") }
     }
 }
 

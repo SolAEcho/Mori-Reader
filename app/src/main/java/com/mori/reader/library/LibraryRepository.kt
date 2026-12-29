@@ -46,6 +46,8 @@ class LibraryRepository(private val db: MoriDatabase) {
         }
     }
 
+    suspend fun get(id: Long) = db.libraries().get(id)
+
     suspend fun open(id: Long) = db.libraries().touch(id, System.currentTimeMillis())
 
     /** 只移除记录，不碰文件。 */
@@ -63,6 +65,7 @@ class LibraryRepository(private val db: MoriDatabase) {
             val library = db.libraries().get(libraryId) ?: return@withContext
             val root = File(library.rootPath)
             // 根目录读不了（存储卡拔出、权限被收回）时保持原样，不能当作文稿都被删了。
+            if (library.type == LibraryEntity.TYPE_WEBDAV) root.mkdirs()
             if (!root.isDirectory || root.listFiles() == null) throw IOException("无法读取 ${library.rootPath}")
 
             val known = db.documents().all(libraryId)
@@ -75,7 +78,15 @@ class LibraryRepository(private val db: MoriDatabase) {
                 if (known.isEmpty()) db.documents().insert(batch.map { DocumentEntity(libraryId = libraryId, path = it.path, size = it.size, modifiedAt = it.modifiedAt) })
             }
             links[libraryId] = LinkIndex(linkable)
-            if (known.isEmpty()) return@withContext
+            // 镜像里还没下载的大文件也要列出来。
+            val onDisk = scanned.mapTo(HashSet()) { it.path }
+            val large = db.sync().large(libraryId).filter { it.path !in onDisk && Formats.extension(it.path) in Formats.core }
+                .map { ScannedFile(it.path, it.size, 0) }
+            scanned += large
+            if (known.isEmpty()) {
+                db.documents().insert(large.map { DocumentEntity(libraryId = libraryId, path = it.path, size = it.size, modifiedAt = it.modifiedAt) })
+                return@withContext
+            }
 
             val now = System.currentTimeMillis()
             val changes = diffLibrary(libraryId, known, scanned, scanner.unreadable, now) { path ->

@@ -1,11 +1,14 @@
 package com.mori.reader.home
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mori.reader.data.DocumentWithState
 import com.mori.reader.data.LibraryEntity
 import com.mori.reader.library.LibraryRepository
 import com.mori.reader.reading.LooseDocuments
+import com.mori.reader.sync.SyncManager
+import com.mori.reader.sync.SyncStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +23,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 
+/** 一个 WebDAV 书库的服务器信息和同步状态。 */
+data class RemoteState(val url: String, val lastSyncAt: Long?, val status: SyncStatus)
+
 data class HomeState(
     val libraries: List<LibraryEntity> = emptyList(),
     /** 最近打开的书库就是当前书库。 */
@@ -30,15 +36,22 @@ data class HomeState(
     val expanded: Set<String> = emptySet(),
     val refreshing: Boolean = false,
     val error: String? = null,
+    /** 以书库编号为键，本地书库没有。 */
+    val remotes: Map<Long, RemoteState> = emptyMap(),
 ) {
+    val remote = current?.let { remotes[it.id] }
     val recent = (documents + loose).filter { it.openedAt != null }.sortedByDescending { it.openedAt }.take(20)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class HomeViewModel(private val repository: LibraryRepository, loose: LooseDocuments) : ViewModel() {
+class HomeViewModel(private val repository: LibraryRepository, loose: LooseDocuments, private val sync: SyncManager) : ViewModel() {
+    private class Local(val busy: Boolean = false, val problem: String? = null)
+
     private val expanded = MutableStateFlow<Map<Long, Set<String>>>(emptyMap())
-    private val refreshing = MutableStateFlow(false)
-    private val error = MutableStateFlow<String?>(null)
+    private val local = MutableStateFlow(Local())
+    private val remotes = combine(sync.configs, sync.status) { configs, status ->
+        configs.associate { it.libraryId to RemoteState(Uri.decode(it.url), it.lastSyncAt, status[it.libraryId] ?: SyncStatus()) }
+    }
     private val currentId = repository.libraries.map { it.firstOrNull()?.id }.distinctUntilChanged()
 
     private val documents = currentId
@@ -46,9 +59,10 @@ class HomeViewModel(private val repository: LibraryRepository, loose: LooseDocum
         .combine(loose.documents) { inLibrary, loose -> inLibrary to loose }
 
     /** 首次读出数据之前为空，避免先闪一下空白页。 */
-    val state = combine(repository.libraries, documents, expanded, refreshing, error) { libraries, docs, open, busy, problem ->
+    val state = combine(repository.libraries, documents, expanded, local, remotes) { libraries, docs, open, local, remotes ->
         val current = libraries.firstOrNull()
-        HomeState(libraries, current, docs.first, docs.second, current?.let { open[it.id] }.orEmpty(), busy, problem)
+        val checking = current?.let { remotes[it.id] }?.status?.let { it.running && it.total == null } == true
+        HomeState(libraries, current, docs.first, docs.second, current?.let { open[it.id] }.orEmpty(), local.busy || checking, local.problem, remotes)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     init {
@@ -61,16 +75,19 @@ class HomeViewModel(private val repository: LibraryRepository, loose: LooseDocum
 
     private fun refresh(id: Long) {
         viewModelScope.launch {
-            refreshing.value = true
-            error.value = null
+            if (repository.get(id)?.type == LibraryEntity.TYPE_WEBDAV) {
+                local.value = Local()
+                sync.sync(id)
+                return@launch
+            }
+            local.value = Local(busy = true)
             try {
                 repository.refresh(id)
+                local.value = Local()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error.value = e.message ?: "刷新失败"
-            } finally {
-                refreshing.value = false
+                local.value = Local(problem = e.message ?: "刷新失败")
             }
         }
     }
@@ -91,7 +108,11 @@ class HomeViewModel(private val repository: LibraryRepository, loose: LooseDocum
         viewModelScope.launch { repository.open(id) }
     }
 
-    fun removeLibrary(id: Long) {
-        viewModelScope.launch { repository.remove(id) }
+    fun removeLibrary(library: LibraryEntity) {
+        viewModelScope.launch { if (library.type == LibraryEntity.TYPE_WEBDAV) sync.remove(library) else repository.remove(library.id) }
+    }
+
+    fun confirmDeletes(accepted: Boolean) {
+        state.value?.current?.id?.let { sync.confirmDeletes(it, accepted) }
     }
 }

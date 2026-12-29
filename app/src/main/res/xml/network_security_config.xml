@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
+    <!-- 内网 WebDAV 可能只有 HTTP，而这里不能按网段放行，所以由应用自己检查：见 sync/Trust.kt。
+         正文网页和联网图片仍然只用 https。 -->
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

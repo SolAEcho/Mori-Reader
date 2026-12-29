@@ -10,6 +10,7 @@ import com.mori.reader.library.LibraryRepository
 import com.mori.reader.reading.LooseDocuments
 import com.mori.reader.reading.ReadingRepository
 import com.mori.reader.reading.RemoteImages
+import com.mori.reader.sync.SyncManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +30,7 @@ class MoriApp : Application() {
     val libraries by lazy { LibraryRepository(database) }
     val reading by lazy { ReadingRepository(database) }
     val loose by lazy { LooseDocuments(database, contentResolver, filesDir.resolve("loose")) }
+    val sync by lazy { SyncManager(this, scope, database, libraries) { settings.value?.syncOnWifiOnly == true } }
     val remoteImages by lazy { RemoteImages(cacheDir.resolve("remote-images")) }
 
     /** 为空表示还没从磁盘读出来，此时界面先不绘制，避免主题闪烁。 */

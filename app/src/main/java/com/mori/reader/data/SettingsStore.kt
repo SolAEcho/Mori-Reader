@@ -25,6 +25,7 @@ data class AppSettings(
     val lineHeight: Float = 1.85f,
     val margin: Int = 22,
     val remoteImages: Boolean = true,
+    val syncOnWifiOnly: Boolean = false,
     /** 仅调试版可见：正文改从电脑上的开发服务器加载。 */
     val devServer: Boolean = false,
 ) {
@@ -43,6 +44,7 @@ class SettingsStore(private val context: Context) {
             lineHeight = p[LINE_HEIGHT] ?: default.lineHeight,
             margin = p[MARGIN] ?: default.margin,
             remoteImages = p[REMOTE_IMAGES] ?: default.remoteImages,
+            syncOnWifiOnly = p[SYNC_ON_WIFI_ONLY] ?: default.syncOnWifiOnly,
             devServer = p[DEV_SERVER] ?: default.devServer,
         )
     }
@@ -55,6 +57,7 @@ class SettingsStore(private val context: Context) {
             p[LINE_HEIGHT] = s.lineHeight
             p[MARGIN] = s.margin
             p[REMOTE_IMAGES] = s.remoteImages
+            p[SYNC_ON_WIFI_ONLY] = s.syncOnWifiOnly
             p[DEV_SERVER] = s.devServer
         }
     }
@@ -66,6 +69,7 @@ class SettingsStore(private val context: Context) {
         val LINE_HEIGHT = floatPreferencesKey("lineHeight")
         val MARGIN = intPreferencesKey("margin")
         val REMOTE_IMAGES = booleanPreferencesKey("remoteImages")
+        val SYNC_ON_WIFI_ONLY = booleanPreferencesKey("syncOnWifiOnly")
         val DEV_SERVER = booleanPreferencesKey("devServer")
     }
 }

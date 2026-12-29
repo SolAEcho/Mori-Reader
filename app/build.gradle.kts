@@ -93,4 +93,6 @@ dependencies {
     implementation(libs.webkit)
     implementation(libs.okhttp)
     testImplementation(libs.junit)
+    testImplementation(libs.mockwebserver)
+    testImplementation(libs.okhttp.tls)
 }

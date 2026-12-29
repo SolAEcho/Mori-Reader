@@ -5,7 +5,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-/** 书库。目前只有本地书库；WebDAV 书库在第 3 步加入。 */
+/** 书库。WebDAV 书库的 [rootPath] 指向应用私有目录里的镜像。 */
 @Entity(tableName = "library", indices = [Index("rootPath", unique = true)])
 data class LibraryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -16,6 +16,7 @@ data class LibraryEntity(
 ) {
     companion object {
         const val TYPE_LOCAL = "local"
+        const val TYPE_WEBDAV = "webdav"
 
         /** 收纳散篇的隐藏书库，不出现在书库列表里。 */
         const val TYPE_LOOSE = "loose"
@@ -59,4 +60,39 @@ data class ReadingStateEntity(
     val percent: Float = 0f,
     val finished: Boolean = false,
     val lastOpenedAt: Long,
+)
+
+@Entity(
+    tableName = "webdav_config",
+    foreignKeys = [
+        ForeignKey(LibraryEntity::class, ["id"], ["libraryId"], onDelete = ForeignKey.CASCADE),
+    ],
+)
+data class WebDavConfigEntity(
+    @PrimaryKey val libraryId: Long,
+    val url: String,
+    val username: String,
+    /** 已加密，见 Secrets。 */
+    val password: String,
+    /** 用户确认过的自签名证书指纹。 */
+    val fingerprint: String?,
+    val lastSyncAt: Long?,
+)
+
+/** 镜像中一个文件上次同步时在服务器上的版本。 */
+@Entity(
+    tableName = "sync_entry",
+    primaryKeys = ["libraryId", "path"],
+    foreignKeys = [
+        ForeignKey(LibraryEntity::class, ["id"], ["libraryId"], onDelete = ForeignKey.CASCADE),
+    ],
+)
+data class SyncEntryEntity(
+    val libraryId: Long,
+    val path: String,
+    val etag: String?,
+    val modified: String?,
+    val size: Long,
+    /** 文件太大，只登记了，还没有下载。 */
+    val large: Boolean,
 )

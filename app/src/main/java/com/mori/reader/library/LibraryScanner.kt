@@ -15,8 +15,8 @@ object Formats {
         "svg" to "image/svg+xml",
     )
 
-    /** 正文里可以引用的全部文件。 */
-    val linkable = core + images.keys
+    /** 能打开的全部格式。 */
+    val all = core + images.keys
 
     fun extension(name: String) = name.substringAfterLast('.', "").lowercase()
     fun isDiagram(name: String) = extension(name) in setOf("mmd", "mermaid")
@@ -26,7 +26,7 @@ object Formats {
 class LibraryScanner(
     private val root: File,
     private val skip: Set<String> = DEFAULT_SKIP,
-    private val extensions: Set<String> = Formats.linkable,
+    private val extensions: Set<String> = Formats.all,
 ) {
     /** 扫描中读不了的文件夹。其中的文稿不能当作已删除。 */
     val unreadable = mutableListOf<String>()

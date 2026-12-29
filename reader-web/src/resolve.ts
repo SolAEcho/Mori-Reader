@@ -13,7 +13,8 @@ export async function resolveTargets(documentUrl: string, targets: string[]): Pr
   const names = [...new Set(targets)].filter(Boolean)
   for (let i = 0; i < names.length; i += 40) {
     const batch = names.slice(i, i + 40)
-    const query = new URLSearchParams([['from', decodeURIComponent(path.join('/'))], ...batch.map((n) => ['t', n])])
+    // 不用 URLSearchParams：它把空格写成 +，安卓读取多个同名参数时不会还原。
+    const query = ['from=' + encodeURIComponent(decodeURIComponent(path.join('/'))), ...batch.map((n) => 't=' + encodeURIComponent(n))].join('&')
     try {
       const response = await fetch(`/resolve/${library}?${query}`)
       const found = response.ok ? ((await response.json()) as (string | null)[]) : []

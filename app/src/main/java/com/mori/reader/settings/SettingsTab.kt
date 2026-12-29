@@ -53,6 +53,7 @@ fun SettingsTab(settings: AppSettings, onChange: Change) {
         ThemeSettings(settings, onChange)
         TextSettings(settings, onChange)
         SwitchRow("加载联网图片", "图片所在的网站会知道你的 IP 和打开时间。", settings.remoteImages) { v -> onChange { it.copy(remoteImages = v) } }
+        SwitchRow("仅在 Wi-Fi 下同步", "关闭时，用流量也会同步 WebDAV 书库。", settings.syncOnWifiOnly) { v -> onChange { it.copy(syncOnWifiOnly = v) } }
         if (BuildConfig.DEBUG) {
             SwitchRow("使用电脑上的正文网页", "先在电脑上运行 npm run dev 和 adb reverse tcp:5173 tcp:5173。", settings.devServer) { v ->
                 onChange { it.copy(devServer = v) }

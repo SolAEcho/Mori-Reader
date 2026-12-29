@@ -9,7 +9,8 @@ const FILES: Record<string, string> = {
   '更深.md': '更深的内容',
 }
 vi.stubGlobal('fetch', async (address: string) => {
-  const url = new URL(address, 'https://x')
+  // 与安卓一致：查询参数里的 + 不当作空格。
+  const url = new URL(address.replaceAll('+', '%2B'), 'https://x')
   if (url.pathname.startsWith('/resolve/')) {
     const find = (t: string) => Object.keys(FILES).find((f) => [t, t + '.md'].some((n) => f === n || f.endsWith('/' + n))) ?? null
     return Response.json(url.searchParams.getAll('t').map(find))
@@ -71,6 +72,10 @@ it('只有图片的段落用原始写法作标记，文稿移动后仍能认出'
 })
 
 describe('Obsidian 语法', () => {
+  it('文件名带空格的图片能找到', async () => {
+    const { el } = await render('![[x y.png]]')
+    expect(el.querySelector('img')?.getAttribute('src')).toBe('/lib/3/%E5%9B%BE/x%20y.png')
+  })
   it('双链指向书库里的文件，找不到的标为灰色', async () => {
     const { el } = await render('[[另一篇#甲|别名]] [[没有]] [[#本篇标题]]')
     const [a, b, c] = el.querySelectorAll('a')

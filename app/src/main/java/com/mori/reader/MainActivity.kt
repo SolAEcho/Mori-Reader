@@ -28,6 +28,7 @@ import com.mori.reader.home.HomeViewModel
 import com.mori.reader.library.FolderPickerScreen
 import com.mori.reader.reading.LooseException
 import com.mori.reader.reading.ReaderScreen
+import com.mori.reader.sync.WebDavScreen
 import com.mori.reader.ui.theme.MoriReaderTheme
 import com.mori.reader.ui.theme.colors
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,7 +71,7 @@ class MainActivity : ComponentActivity() {
         }
         MoriReaderTheme(theme) {
             val nav = rememberNavController()
-            val home: HomeViewModel = viewModel { HomeViewModel(app.libraries, app.loose) }
+            val home: HomeViewModel = viewModel { HomeViewModel(app.libraries, app.loose, app.sync) }
             LaunchedEffect(Unit) {
                 incoming.filterNotNull().collect { uri ->
                     incoming.value = null
@@ -90,6 +91,7 @@ class MainActivity : ComponentActivity() {
                         settings = settings,
                         onSettings = app::updateSettings,
                         onAddLibrary = { nav.navigate("picker") { launchSingleTop = true } },
+                        onWebDav = { nav.navigate("webdav" + if (it == null) "" else "?library=$it") { launchSingleTop = true } },
                         onOpen = { nav.navigate("reader/$it") { launchSingleTop = true } },
                     )
                 }
@@ -99,6 +101,14 @@ class MainActivity : ComponentActivity() {
                             home.addLibrary(folder)
                             nav.popBackStack()
                         },
+                        onClose = { nav.popBackStack() },
+                    )
+                }
+                composable("webdav?library={library}", arguments = listOf(navArgument("library") { nullable = true })) { entry ->
+                    WebDavScreen(
+                        sync = app.sync,
+                        libraryId = entry.arguments!!.getString("library")?.toLong(),
+                        onDone = { nav.popBackStack("home", inclusive = false) },
                         onClose = { nav.popBackStack() },
                     )
                 }

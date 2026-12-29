@@ -1,5 +1,6 @@
 package com.mori.reader.home
 
+import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -74,8 +75,11 @@ class HomeActions(
     val refresh: () -> Unit = {},
     val toggle: (String) -> Unit = {},
     val openLibrary: (Long) -> Unit = {},
-    val removeLibrary: (Long) -> Unit = {},
+    val removeLibrary: (LibraryEntity) -> Unit = {},
     val addLibrary: () -> Unit = {},
+    val addWebDav: () -> Unit = {},
+    val editAccount: (Long) -> Unit = {},
+    val confirmDeletes: (Boolean) -> Unit = {},
     val open: (Long) -> Unit = {},
 )
 
@@ -85,11 +89,15 @@ fun HomeScreen(
     settings: AppSettings,
     onSettings: ((AppSettings) -> AppSettings) -> Unit,
     onAddLibrary: () -> Unit,
+    onWebDav: (Long?) -> Unit,
     onOpen: (Long) -> Unit,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(HomeTab.Reading) }
-    val actions = HomeActions(model::refresh, model::toggle, model::openLibrary, model::removeLibrary, onAddLibrary, onOpen)
+    val actions = HomeActions(
+        model::refresh, model::toggle, model::openLibrary, model::removeLibrary,
+        onAddLibrary, { onWebDav(null) }, onWebDav, model::confirmDeletes, onOpen,
+    )
     state?.let { HomeContent(it, tab, { t -> tab = t }, settings, onSettings, actions) }
 }
 
@@ -114,6 +122,16 @@ fun HomeContent(
             }
         }
         BottomBar(tab, onTab)
+    }
+    val doubtful = state.remote?.status?.unconfirmedDeletes.orEmpty()
+    if (doubtful.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { actions.confirmDeletes(false) },
+            title = { Text("服务器上少了 ${doubtful.size} 个文件") },
+            text = { Text("数量较多，可能是你整理过，也可能是服务器的硬盘没有挂载好。要把手机上的这些副本也删掉吗？\n\n" + doubtful.take(5).joinToString("\n") + if (doubtful.size > 5) "\n…" else "") },
+            confirmButton = { TextButton({ actions.confirmDeletes(true) }) { Text("删除副本") } },
+            dismissButton = { TextButton({ actions.confirmDeletes(false) }) { Text("先保留") } },
+        )
     }
 }
 
@@ -161,7 +179,7 @@ private fun progressLabel(item: DocumentWithState): String = when {
 
 @Composable
 private fun ReadingTab(state: HomeState, actions: HomeActions, onBrowse: () -> Unit) {
-    if (state.current == null && state.recent.isEmpty()) return NoLibrary(actions.addLibrary)
+    if (state.current == null && state.recent.isEmpty()) return NoLibrary(actions)
     val loose = remember(state.loose) { state.loose.mapTo(HashSet()) { it.document.id } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding) {
         item {
@@ -207,20 +225,21 @@ private fun ContinueCard(item: DocumentWithState, loose: Boolean, onClick: () ->
 }
 
 @Composable
-private fun NoLibrary(onAdd: () -> Unit) {
+private fun NoLibrary(actions: HomeActions) {
     Column(Modifier.fillMaxSize().padding(36.dp), Arrangement.Center, Alignment.CenterHorizontally) {
         Icon(MoriIcons.Reading, null, Modifier.size(44.dp), tint = Mori.colors.accent)
         Spacer(Modifier.height(18.dp))
         Text("选一个文件夹，开始阅读", color = Mori.colors.text, fontSize = 18.sp)
         Hint("里面的 Markdown 和 Mermaid 文件会按原来的结构列出来。", Modifier.padding(top = 6.dp, bottom = 22.dp))
-        Button(onAdd) { Text("添加书库") }
+        Button(actions.addLibrary) { Text("选择手机上的文件夹") }
+        TextButton(actions.addWebDav) { Text("从 WebDAV 服务器添加") }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibraryTab(state: HomeState, actions: HomeActions) {
-    val current = state.current ?: return NoLibrary(actions.addLibrary)
+    val current = state.current ?: return NoLibrary(actions)
     var choosing by remember { mutableStateOf(false) }
     val rows = remember(state.documents, state.expanded) { buildTree(state.documents, state.expanded) }
     val latest = state.documents.filter { it.openedAt != null }.maxByOrNull { it.openedAt!! }?.document?.id
@@ -234,7 +253,7 @@ private fun LibraryTab(state: HomeState, actions: HomeActions) {
                     ScreenTitle(current.name, Modifier.weight(1f, fill = false))
                     Icon(MoriIcons.Down, null, Modifier.padding(start = 6.dp).size(20.dp), tint = Mori.colors.muted)
                 }
-                Hint(state.error ?: "${state.documents.size} 篇文稿", Modifier.padding(bottom = 14.dp))
+                Hint(statusLine(state), Modifier.padding(bottom = 14.dp))
             }
             if (rows.isEmpty() && !state.refreshing && state.error == null) {
                 item { Hint("这个文件夹里没有 Markdown 或 Mermaid 文件。") }
@@ -248,6 +267,20 @@ private fun LibraryTab(state: HomeState, actions: HomeActions) {
         }
     }
     if (choosing) LibrarySheet(state, actions) { choosing = false }
+}
+
+private fun statusLine(state: HomeState): String {
+    val count = "${state.documents.size} 篇文稿"
+    val remote = state.remote ?: return state.error ?: count
+    val status = remote.status
+    return when {
+        status.running && status.total == null -> "$count · 正在检查服务器…"
+        status.running -> "正在下载 ${status.done} / ${status.total}"
+        status.message != null -> "$count · ${status.message}"
+        remote.lastSyncAt == null -> count
+        System.currentTimeMillis() - remote.lastSyncAt < 60_000 -> "$count · 刚刚同步"
+        else -> "$count · 同步于 " + DateUtils.getRelativeTimeSpanString(remote.lastSyncAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+    }
 }
 
 @Composable
@@ -297,15 +330,20 @@ private fun LibrarySheet(state: HomeState, actions: HomeActions, onDismiss: () -
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(library.name, color = if (library.id == state.current?.id) Mori.colors.accent else Mori.colors.text, fontSize = 16.sp)
-                        Hint(library.rootPath)
+                        Hint(state.remotes[library.id]?.url ?: library.rootPath)
                     }
+                    if (library.id in state.remotes) TextButton({ onDismiss(); actions.editAccount(library.id) }) { Text("账号", color = Mori.colors.muted) }
                     TextButton({ removing = library }) { Text("移除", color = Mori.colors.muted) }
                 }
             }
             item {
                 TextButton({ onDismiss(); actions.addLibrary() }) {
                     Icon(MoriIcons.Plus, null, Modifier.size(18.dp))
-                    Text("添加书库", Modifier.padding(start = 6.dp))
+                    Text("选择手机上的文件夹", Modifier.padding(start = 6.dp))
+                }
+                TextButton({ onDismiss(); actions.addWebDav() }) {
+                    Icon(MoriIcons.Plus, null, Modifier.size(18.dp))
+                    Text("从 WebDAV 服务器添加", Modifier.padding(start = 6.dp))
                 }
             }
         }
@@ -314,8 +352,13 @@ private fun LibrarySheet(state: HomeState, actions: HomeActions, onDismiss: () -
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("移除“${library.name}”？") },
-            text = { Text("文件夹里的文件不会改动，但这个书库的阅读进度会一起删除。") },
-            confirmButton = { TextButton({ actions.removeLibrary(library.id); onDismiss() }) { Text("移除") } },
+            text = {
+                Text(
+                    if (library.type == LibraryEntity.TYPE_WEBDAV) "手机上下载的副本和阅读进度会一起删除，服务器上的文件不受影响。"
+                    else "文件夹里的文件不会改动，但这个书库的阅读进度会一起删除。",
+                )
+            },
+            confirmButton = { TextButton({ actions.removeLibrary(library); onDismiss() }) { Text("移除") } },
             dismissButton = { TextButton({ removing = null }) { Text("取消") } },
         )
     }

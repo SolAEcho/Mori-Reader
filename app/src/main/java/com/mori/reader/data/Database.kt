@@ -1,5 +1,6 @@
 package com.mori.reader.data
 
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Embedded
@@ -7,6 +8,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
@@ -59,6 +61,9 @@ interface DocumentDao {
     @Query("SELECT * FROM document WHERE id = :id")
     suspend fun get(id: Long): DocumentEntity?
 
+    @Query("SELECT * FROM document WHERE id = :id")
+    fun observeOne(id: Long): Flow<DocumentEntity?>
+
     @Query("SELECT * FROM document WHERE libraryId = :libraryId AND path = :path AND missingSince IS NULL")
     suspend fun findByPath(libraryId: Long, path: String): DocumentEntity?
 
@@ -96,9 +101,54 @@ interface ReadingStateDao {
     suspend fun setFinished(id: Long)
 }
 
-@Database(entities = [LibraryEntity::class, DocumentEntity::class, ReadingStateEntity::class], version = 1)
+@Dao
+interface SyncDao {
+    @Query("SELECT * FROM webdav_config")
+    fun observeConfigs(): Flow<List<WebDavConfigEntity>>
+
+    @Query("SELECT * FROM webdav_config WHERE libraryId = :libraryId")
+    suspend fun config(libraryId: Long): WebDavConfigEntity?
+
+    @Query("SELECT * FROM webdav_config WHERE url = :url AND username = :username LIMIT 1")
+    suspend fun findConfig(url: String, username: String): WebDavConfigEntity?
+
+    @Upsert
+    suspend fun putConfig(config: WebDavConfigEntity)
+
+    @Insert
+    suspend fun insertLibrary(library: LibraryEntity): Long
+
+    @Transaction
+    suspend fun addLibrary(library: LibraryEntity, config: (Long) -> WebDavConfigEntity): Long =
+        insertLibrary(library).also { putConfig(config(it)) }
+
+    @Query("UPDATE webdav_config SET lastSyncAt = :at WHERE libraryId = :libraryId")
+    suspend fun setSyncedAt(libraryId: Long, at: Long)
+
+    @Query("SELECT * FROM sync_entry WHERE libraryId = :libraryId")
+    suspend fun entries(libraryId: Long): List<SyncEntryEntity>
+
+    @Query("SELECT * FROM sync_entry WHERE libraryId = :libraryId AND path = :path")
+    suspend fun entry(libraryId: Long, path: String): SyncEntryEntity?
+
+    @Query("SELECT * FROM sync_entry WHERE libraryId = :libraryId AND large")
+    suspend fun large(libraryId: Long): List<SyncEntryEntity>
+
+    @Upsert
+    suspend fun put(entry: SyncEntryEntity)
+
+    @Query("DELETE FROM sync_entry WHERE libraryId = :libraryId AND path IN (:paths)")
+    suspend fun remove(libraryId: Long, paths: List<String>)
+}
+
+@Database(
+    entities = [LibraryEntity::class, DocumentEntity::class, ReadingStateEntity::class, WebDavConfigEntity::class, SyncEntryEntity::class],
+    version = 2,
+    autoMigrations = [AutoMigration(1, 2)],
+)
 abstract class MoriDatabase : RoomDatabase() {
     abstract fun libraries(): LibraryDao
     abstract fun documents(): DocumentDao
     abstract fun readingStates(): ReadingStateDao
+    abstract fun sync(): SyncDao
 }
