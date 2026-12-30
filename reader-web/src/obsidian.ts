@@ -51,18 +51,25 @@ const commentBlock: BlockRule = (state, start, endLine, silent) => {
   return false
 }
 
+/** `${name}` 是代码里的占位符，不是公式。`${}^{14}C$` 这种写法仍算公式。 */
+const PLACEHOLDER = /\$\{[A-Za-z_][^{}\\^$]*\}(?![\^_])/y
+const isPlaceholder = (src: string, at: number) => {
+  PLACEHOLDER.lastIndex = at
+  return PLACEHOLDER.test(src)
+}
+
 /** `$行内$`：开头后、结尾前不能是空白，结尾后不能紧跟数字，避免把价格当成公式。 */
 const mathInline: InlineRule = (state, silent) => {
   if (state.src[state.pos] !== '$') return false
   const display = state.src[state.pos + 1] === '$'
   const open = state.pos + (display ? 2 : 1)
   const mark = display ? '$$' : '$'
-  if (!display && /^\s?$/.test(state.src[open] ?? '')) return false
+  if (!display && (/^\s?$/.test(state.src[open] ?? '') || isPlaceholder(state.src, state.pos))) return false
   let close = open
   while ((close = state.src.indexOf(mark, close)) >= 0) {
     let slashes = 0
     while (state.src[close - 1 - slashes] === '\\') slashes++
-    if (slashes % 2 === 0) break
+    if (slashes % 2 === 0 && (display || !isPlaceholder(state.src, close))) break
     close++
   }
   if (close < 0 || close === open) return false

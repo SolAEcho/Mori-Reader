@@ -40,6 +40,7 @@ import com.mori.reader.BuildConfig
 import com.mori.reader.data.AppSettings
 import com.mori.reader.data.MoriTheme
 import com.mori.reader.data.ReadingFont
+import com.mori.reader.data.ReadingOrientation
 import com.mori.reader.home.Hint
 import com.mori.reader.home.ScreenTitle
 import com.mori.reader.library.LibraryScanner
@@ -59,6 +60,7 @@ fun SettingsTab(settings: AppSettings, onChange: Change, onLicenses: () -> Unit)
     ) {
         ScreenTitle("设置")
         Section("外观")
+        Hint("主题")
         ThemeSettings(settings, onChange)
         TextSettings(settings, onChange)
         Section("阅读")
@@ -116,7 +118,6 @@ internal fun parseFolders(text: String): Set<String> = text.lines().map { it.tri
 @Composable
 fun ThemeSettings(settings: AppSettings, onChange: Change) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Hint("主题")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Choice("跟随系统", settings.fixedTheme == null, null, Modifier.weight(1.4f)) { onChange { it.copy(fixedTheme = null) } }
             for (theme in MoriTheme.entries) {
@@ -145,6 +146,18 @@ private fun Choice(label: String, selected: Boolean, theme: MoriTheme?, modifier
             .selectable(selected, role = Role.RadioButton, onClick = onClick).padding(vertical = 13.dp),
         color = colors.text, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center, maxLines = 1,
     )
+}
+
+@Composable
+fun OrientationSettings(settings: AppSettings, onChange: Change) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Hint("只影响阅读页。选“跟随”时，由手机的自动旋转决定。")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (value in ReadingOrientation.entries) {
+                Choice(value.label, settings.orientation == value, null, Modifier.weight(1f)) { onChange { it.copy(orientation = value) } }
+            }
+        }
+    }
 }
 
 @Composable

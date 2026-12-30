@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
+/** 标题栏盖住的高度，阅读位置从它的下沿算起。 */
+const BAR = 52
 type Pos = { block: number; ratio: number; text: string }
 const longDoc = (inserted = 0) =>
   [
@@ -34,7 +36,7 @@ test('重新打开后回到同一段，图片加载慢也不跑偏', async ({ pa
   await page.reload()
   await page.waitForTimeout(1200)
   const top = await page.evaluate((b) => document.querySelector(`[data-block="${b}"]`)!.getBoundingClientRect().toJSON(), before.block)
-  expect(Math.abs(top.top + top.height * before.ratio)).toBeLessThan(3)
+  expect(Math.abs(top.top + top.height * before.ratio - BAR)).toBeLessThan(3)
 })
 
 test('改字号、转横屏后仍停在同一段', async ({ page }) => {
@@ -49,8 +51,8 @@ test('改字号、转横屏后仍停在同一段', async ({ page }) => {
   await page.setViewportSize({ width: 915, height: 412 })
   await page.waitForTimeout(500)
   const top = await page.evaluate((b) => document.querySelector(`[data-block="${b}"]`)!.getBoundingClientRect().toJSON(), before.block)
-  expect(top.top).toBeLessThanOrEqual(2)
-  expect(top.bottom).toBeGreaterThanOrEqual(-2)
+  expect(top.top).toBeLessThanOrEqual(BAR + 2)
+  expect(top.bottom).toBeGreaterThanOrEqual(BAR - 2)
 })
 
 test('滚动后直接转屏也停在同一段', async ({ page }) => {
@@ -62,7 +64,7 @@ test('滚动后直接转屏也停在同一段', async ({ page }) => {
   await page.waitForTimeout(500)
   // snapshot() 在恢复后返回的是记录，所以这里量页面上真实的位置。
   const top = await page.evaluate((b) => document.querySelector(`[data-block="${b}"]`)!.getBoundingClientRect().toJSON(), before.block)
-  expect(Math.abs(top.top + top.height * before.ratio)).toBeLessThan(3)
+  expect(Math.abs(top.top + top.height * before.ratio - BAR)).toBeLessThan(3)
 })
 
 test('文稿前面新增内容后，按文字找回原位', async ({ page }) => {
@@ -77,7 +79,7 @@ test('文稿前面新增内容后，按文字找回原位', async ({ page }) => 
   const after = await snapshot(page)
   expect(after.text).toBe(before.text)
   const top = await page.evaluate((b) => document.querySelector(`[data-block="${b}"]`)!.getBoundingClientRect().top, before.block + 6)
-  expect(top).toBeLessThanOrEqual(2)
+  expect(top).toBeLessThanOrEqual(BAR + 2)
 })
 
 test('宽表格和长代码不会撑宽页面', async ({ page }) => {
@@ -87,6 +89,18 @@ test('宽表格和长代码不会撑宽页面', async ({ page }) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(412)
   }
   expect(await page.evaluate(() => { const w = document.querySelector('.table-wrap')!; return w.scrollWidth > w.clientWidth })).toBe(true)
+})
+
+test('代码里的占位符不当成公式，长公式只在自己那一块里滑动', async ({ page }) => {
+  const text = '超时无效：给 ${min} 到 ${max} 秒／工作目录不存在：${display} 被拦截。'.repeat(4)
+  const long = '前面 $' + Array.from({ length: 30 }, (_, i) => `x_{${i}}`).join('{,}') + '$ 后面'
+  await serve(page, () => `# 标题\n\n${text}\n\n短的 $a+b$ 不变。\n\n${long}`)
+  await page.goto(url)
+  await expect(page.locator('.math')).toHaveCount(2)
+  await expect(page.locator('#article')).toContainText('${display} 被拦截')
+  await expect(page.locator('.math').first()).not.toHaveClass(/wide/)
+  await expect(page.locator('.math').last()).toHaveClass(/wide/)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(412)
 })
 
 test('恶意内容不会执行', async ({ page }) => {
@@ -186,6 +200,25 @@ test('图表文稿直接全屏显示，并记住缩放和位置', async ({ page 
   for (const k of ['x', 'y', 'w', 'h'] as const) expect(Math.abs(after[k] - before[k])).toBeLessThan(2)
 })
 
+test('图表文稿避开上下栏，由原生按钮旋转和适应屏幕，没有网页按钮', async ({ page }) => {
+  await page.goto('/?bare&sample=flow.mmd')
+  await expect(page.locator('.viewer-item svg')).toBeVisible()
+  await expect(page.locator('.viewer button')).toHaveCount(0)
+  const first = await box(page)
+  expect(first.y).toBeGreaterThanOrEqual(BAR)
+  expect(first.y + first.h).toBeLessThanOrEqual(915 - 82)
+  const act = async (name: string) => {
+    await page.evaluate((a) => (window as any).mori.receive({ t: 'view', act: a }), name)
+    await page.waitForTimeout(350)
+  }
+  await act('rotate')
+  const turned = await box(page)
+  expect(turned.w / turned.h).toBeCloseTo(first.h / first.w, 1)
+  await pinch(page, 60, 140)
+  await act('fit')
+  expect((await box(page)).w).toBeCloseTo(turned.w, 0)
+})
+
 for (const theme of ['white', 'paper', 'dark']) {
   test(`语法与图表截图 ${theme}`, async ({ page }) => {
     await page.goto(`/?bare&sample=obsidian&theme=${theme}`)
@@ -271,6 +304,13 @@ test('换成思源宋体后仍停在同一段', async ({ page }) => {
   await expect.poll(() => page.evaluate(() => [...document.fonts].filter((f) => f.family.includes('Noto Serif SC') && f.status === 'loaded').length)).toBeGreaterThan(0)
   await page.waitForTimeout(500)
   const top = await page.evaluate((b) => document.querySelector(`[data-block="${b}"]`)!.getBoundingClientRect().toJSON(), before.block)
-  expect(Math.abs(top.top + top.height * before.ratio)).toBeLessThan(3)
+  expect(Math.abs(top.top + top.height * before.ratio - BAR)).toBeLessThan(3)
   await page.screenshot({ path: 'test-results/serif.png' })
+})
+
+test('收到主题之前页面透明，不会闪白', async ({ page }) => {
+  await page.route('**/main.ts', (route) => route.abort())
+  await page.goto('/')
+  const backgrounds = await page.evaluate(() => [document.documentElement, document.body].map((e) => getComputedStyle(e).backgroundColor))
+  expect(backgrounds).toEqual(['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'])
 })

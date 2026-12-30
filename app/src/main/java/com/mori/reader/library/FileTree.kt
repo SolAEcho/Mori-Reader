@@ -42,8 +42,10 @@ fun buildTree(documents: List<DocumentWithState>, expanded: Set<String>): List<T
     return rows
 }
 
-/** 同一文件夹里的下一篇。 */
-fun nextInFolder(documents: List<DocumentWithState>, current: DocumentWithState): DocumentWithState? =
-    documents.filter { it.document.folder == current.document.folder }
-        .sortedWith(compareBy(NaturalOrder) { it.document.fileName })
-        .let { list -> list.getOrNull(list.indexOfFirst { it.document.id == current.document.id } + 1) }
+/** 同一文件夹里的上一篇和下一篇，顺序与文件树相同。 */
+fun neighbours(documents: List<DocumentWithState>, id: Long): Pair<DocumentWithState?, DocumentWithState?> {
+    val current = documents.find { it.document.id == id } ?: return null to null
+    val list = documents.filter { it.document.folder == current.document.folder }.sortedWith(compareBy(NaturalOrder) { it.document.fileName })
+    val at = list.indexOf(current)
+    return list.getOrNull(at - 1) to list.getOrNull(at + 1)
+}

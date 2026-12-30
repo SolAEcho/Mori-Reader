@@ -16,7 +16,7 @@ body {
 .article, .footer { max-width: 42em; margin-inline: auto; padding-inline: var(--margin); }
 [data-font='serif'] .article { font-family: 'Noto Serif SC Variable', serif; }
 /* display: flow-root 让首块的外边距留在内部，高度计算才准确。 */
-.article { display: flow-root; padding-top: 12px; padding-bottom: 24px; }
+.article { display: flow-root; padding-top: calc(var(--bar) + 12px); padding-bottom: 24px; }
 .article > :first-child { margin-top: 0; }
 
 p, ul, ol, blockquote, dl, .code-block, .table-wrap, .front-matter { margin: 0 0 0.9em; }
@@ -73,6 +73,7 @@ td img { min-width: 40px; }
 .math-display { display: block; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; margin: 0 0 0.9em; padding: 0.3em 0; }
 .math-display > .katex-display { margin: 0; }
 .katex { font-size: 1.12em; }
+.math.wide { display: block; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; }
 
 .diagram { min-height: 160px; margin: 0 0 0.9em; display: flex; flex-direction: column; justify-content: center; }
 .diagram > pre { visibility: hidden; height: 0; padding: 0; border: 0; overflow: hidden; }
@@ -103,6 +104,7 @@ details.callout[open] > summary::after { content: '收起'; }
 .viewer { position: fixed; inset: 0; z-index: 10; background: var(--bg); overflow: hidden; }
 .viewer[hidden] { display: none; }
 .viewer-stage { position: absolute; inset: 52px 0 0; touch-action: none; user-select: none; -webkit-user-select: none; }
+.viewer.page .viewer-stage { inset: 0; }
 .viewer-item { position: absolute; left: 0; top: 0; transform-origin: 0 0; max-width: none; margin: 0; border-radius: 0; }
 .viewer-item.moving { will-change: transform; }
 .viewer-item.gliding { transition: transform 0.2s ease-out; }
@@ -112,7 +114,6 @@ details.callout[open] > summary::after { content: '收起'; }
 .viewer-text pre { white-space: pre; border-radius: 12px; border: 1px solid var(--line); padding: 14px 16px; }
 .viewer-bar { position: absolute; inset: 0 0 auto; height: 52px; display: flex; align-items: center; justify-content: flex-end; padding: 0 6px; background: var(--bg); }
 .viewer-bar button { height: 48px; min-width: 48px; display: grid; place-items: center; border: 0; background: none; color: var(--muted); font: 14px system-ui; }
-.viewer-bar .viewer-next { flex: 1; min-width: 0; display: block; padding: 0 10px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .viewer-bar path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 @media (prefers-reduced-motion: reduce) { .viewer-item.gliding { transition: none; } }
 

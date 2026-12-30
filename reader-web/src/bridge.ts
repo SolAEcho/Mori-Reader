@@ -22,11 +22,12 @@ export interface OpenMessage {
   settings: Settings
 }
 
-export type Incoming = OpenMessage | { t: 'settings'; settings: Settings } | { t: 'goto'; id: string } | { t: 'closeViewer' } | { t: 'page'; direction: 1 | -1 }
+export type Incoming = OpenMessage | { t: 'settings'; settings: Settings } | { t: 'goto'; id: string } | { t: 'closeViewer' } | { t: 'view'; act: 'rotate' | 'fit' } | { t: 'page'; direction: 1 | -1 }
 
 export type Outgoing =
   | { t: 'ready' }
-  | { t: 'opened'; token: number; percent: number; toc: { id: string; level: number; text: string }[] }
+  /** view：整篇是一张可以缩放的图。图表有语法错误、只能显示源码时为 false。 */
+  | { t: 'opened'; token: number; percent: number; toc: { id: string; level: number; text: string }[]; view: boolean }
   | { t: 'position'; token: number; position: unknown; percent: number }
   | { t: 'finished'; token: number }
   | { t: 'doc'; path: string; hash: string }

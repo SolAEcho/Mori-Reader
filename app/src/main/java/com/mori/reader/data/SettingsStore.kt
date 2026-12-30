@@ -24,6 +24,12 @@ enum class ReadingFont(val key: String, val label: String) {
     Serif("serif", "思源宋体"),
 }
 
+enum class ReadingOrientation(val key: String, val label: String) {
+    Follow("follow", "跟随"),
+    Landscape("landscape", "横屏"),
+    Portrait("portrait", "竖屏"),
+}
+
 data class AppSettings(
     /** 为空表示跟随系统。 */
     val fixedTheme: MoriTheme? = null,
@@ -33,6 +39,8 @@ data class AppSettings(
     val fontSize: Int = 16,
     val lineHeight: Float = 1.85f,
     val margin: Int = 22,
+    /** 只影响阅读页。 */
+    val orientation: ReadingOrientation = ReadingOrientation.Follow,
     val remoteImages: Boolean = true,
     val syncOnWifiOnly: Boolean = false,
     val volumeKeys: Boolean = false,
@@ -66,6 +74,7 @@ class SettingsStore(private val context: Context) {
             fontSize = p[FONT_SIZE] ?: default.fontSize,
             lineHeight = p[LINE_HEIGHT] ?: default.lineHeight,
             margin = p[MARGIN] ?: default.margin,
+            orientation = ReadingOrientation.entries.find { it.key == p[ORIENTATION] } ?: default.orientation,
             remoteImages = p[REMOTE_IMAGES] ?: default.remoteImages,
             syncOnWifiOnly = p[SYNC_ON_WIFI_ONLY] ?: default.syncOnWifiOnly,
             volumeKeys = p[VOLUME_KEYS] ?: default.volumeKeys,
@@ -84,6 +93,7 @@ class SettingsStore(private val context: Context) {
             p[FONT_SIZE] = s.fontSize
             p[LINE_HEIGHT] = s.lineHeight
             p[MARGIN] = s.margin
+            p[ORIENTATION] = s.orientation.key
             p[REMOTE_IMAGES] = s.remoteImages
             p[SYNC_ON_WIFI_ONLY] = s.syncOnWifiOnly
             p[VOLUME_KEYS] = s.volumeKeys
@@ -101,6 +111,7 @@ class SettingsStore(private val context: Context) {
         val FONT_SIZE = intPreferencesKey("fontSize")
         val LINE_HEIGHT = floatPreferencesKey("lineHeight")
         val MARGIN = intPreferencesKey("margin")
+        val ORIENTATION = stringPreferencesKey("orientation")
         val REMOTE_IMAGES = booleanPreferencesKey("remoteImages")
         val SYNC_ON_WIFI_ONLY = booleanPreferencesKey("syncOnWifiOnly")
         val VOLUME_KEYS = booleanPreferencesKey("volumeKeys")

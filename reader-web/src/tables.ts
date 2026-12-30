@@ -31,3 +31,14 @@ export function layoutTables(root: ParentNode) {
   })
   wraps.forEach(updateFade)
 }
+
+/** 行内公式排不进一行时，改成单独一块、左右滑动，不撑宽页面。 */
+export function layoutMath(root: ParentNode) {
+  const all = [...root.querySelectorAll<HTMLElement>('.math:not(.math-display)')].filter((el) => !el.closest('table'))
+  all.forEach((el) => el.classList.remove('wide'))
+  const over = all.map((el) => {
+    const block = el.closest('p, li, blockquote, h1, h2, h3, h4, h5, h6')
+    return !!block && el.getBoundingClientRect().right > block.getBoundingClientRect().right + 1
+  })
+  all.forEach((el, i) => el.classList.toggle('wide', over[i]))
+}

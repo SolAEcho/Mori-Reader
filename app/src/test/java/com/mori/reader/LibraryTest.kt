@@ -11,7 +11,7 @@ import com.mori.reader.library.ScannedFile
 import com.mori.reader.library.TreeRow
 import com.mori.reader.library.buildTree
 import com.mori.reader.library.diffLibrary
-import com.mori.reader.library.nextInFolder
+import com.mori.reader.library.neighbours
 import com.mori.reader.library.resolveInside
 import com.mori.reader.reading.decodeText
 import com.mori.reader.reading.looseFileName
@@ -109,8 +109,9 @@ class LibraryTest {
         assertEquals(listOf("图", "第2章.md", "第10章.md", "b.md"), rows.drop(1).map {
             when (it) { is TreeRow.Folder -> it.name; is TreeRow.Document -> it.item.document.fileName }
         })
-        assertEquals("设计/第10章.md", nextInFolder(items, items[2])?.document?.path)
-        assertNull(nextInFolder(items, items[1]))
+        assertEquals(null to "设计/第10章.md", neighbours(items, 2).let { (a, b) -> a?.document?.path to b?.document?.path })
+        assertEquals("设计/第2章.md" to null, neighbours(items, 1).let { (a, b) -> a?.document?.path to b?.document?.path })
+        assertEquals(null to null, neighbours(items, 99))
     }
 
     @Test

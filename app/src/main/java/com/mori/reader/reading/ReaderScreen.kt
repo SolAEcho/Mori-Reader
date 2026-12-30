@@ -17,14 +17,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -32,12 +34,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -50,12 +58,15 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,10 +78,13 @@ import com.mori.reader.BuildConfig
 import com.mori.reader.MainActivity
 import com.mori.reader.MoriApp
 import com.mori.reader.data.AppSettings
+import com.mori.reader.data.DocumentEntity
 import com.mori.reader.data.MoriTheme
 import com.mori.reader.data.SyncEntryEntity
 import com.mori.reader.library.Formats
-import com.mori.reader.library.nextInFolder
+import com.mori.reader.library.neighbours
+import com.mori.reader.settings.Change
+import com.mori.reader.settings.OrientationSettings
 import com.mori.reader.settings.TextSettings
 import com.mori.reader.settings.ThemeSettings
 import com.mori.reader.sync.SyncException
@@ -83,20 +97,28 @@ import kotlinx.coroutines.launch
 
 private const val KEEP_AWAKE_MS = 10L * 60 * 1000
 
-private class Loaded(val opened: OpenedDocument, val nextId: Long?, val nextTitle: String?, val large: SyncEntryEntity?)
+/** 与网页里的 BAR 相同：正文在标题栏下方留出同样的空白。 */
+private val TITLE_HEIGHT = 52.dp
 
-private enum class Sheet { Contents, Text, Theme }
+private class Loaded(val opened: OpenedDocument, val previous: DocumentEntity?, val next: DocumentEntity?, val large: SyncEntryEntity?)
+
+private enum class Sheet { Contents, Settings }
+
+private enum class SettingsPage(val label: String) { Theme("主题"), Text("字体"), Orientation("屏幕方向") }
 
 @Composable
 fun ReaderScreen(
     app: MoriApp,
+    /** 页面已经滑到位。在此之前只显示上下栏，正文随后才载入。 */
+    settled: Boolean,
     documentId: Long,
     hash: String?,
     find: FindText?,
     settings: AppSettings,
     theme: MoriTheme,
     onOpen: (Long, String) -> Unit,
-    onReplace: (Long) -> Unit,
+    /** 换成同一文件夹里的另一篇，第二个参数表示往前翻。 */
+    onReplace: (Long, Boolean) -> Unit,
     onClose: () -> Unit,
 ) {
     // 网页进程崩溃后加一，重新读取位置并重建 WebView。
@@ -109,15 +131,16 @@ fun ReaderScreen(
             return@produceState
         }
         val siblings = app.libraries.documents(opened.library.id).first().filter { it.document.id == documentId || settings.shows(it.document.path) }
-        val next = siblings.find { it.document.id == documentId }?.let { nextInFolder(siblings, it) }?.document
+        val (previous, next) = neighbours(siblings, documentId)
         val large = if (opened.file.isFile) null else app.sync.largeFile(opened.library.id, opened.document.path)
-        value = Loaded(opened, next?.id, next?.title, large)
+        value = Loaded(opened, previous?.document, next?.document, large)
         if (large == null) app.scope.launch { app.reading.remember(opened) }
     }
     Box(Modifier.fillMaxSize().background(Mori.colors.bg)) {
         loaded?.let {
             key(it) {
                 if (it.large != null) LargeFile(app, it.large) { attempt++ }
+                if (it.large != null || !settled) ReaderChrome(it, true, emptyList(), settings, app::updateSettings, onReplace)
                 // 重新载入时回到刚才读的地方，不再跳到最初的标题或搜索结果。
                 else Reader(app, it, hash.takeIf { attempt == 0 }, find.takeIf { attempt == 0 }, settings, theme, onOpen, onReplace) { attempt++ }
             }
@@ -134,32 +157,27 @@ private fun Reader(
     settings: AppSettings,
     theme: MoriTheme,
     onOpen: (Long, String) -> Unit,
-    onReplace: (Long) -> Unit,
+    onReplace: (Long, Boolean) -> Unit,
     onReload: () -> Unit,
 ) {
     val context = LocalContext.current
     val opened = loaded.opened
     val id = opened.document.id
     var bars by remember { mutableStateOf(true) }
-    var sheet by remember { mutableStateOf<Sheet?>(null) }
     var toc by remember { mutableStateOf(emptyList<TocItem>()) }
     var percent by remember { mutableFloatStateOf(opened.state.percent) }
     var viewing by remember { mutableStateOf(false) }
+    var zoomable by remember { mutableStateOf(Formats.isPicture(opened.document.path)) }
     var activity by remember { mutableIntStateOf(0) }
     val currentSettings by rememberUpdatedState(settings)
 
     val web = remember {
         val events = object : ReaderEvents {
-            override fun onOpened(items: List<TocItem>, at: Float) { toc = items; percent = at }
-            override fun onPosition(position: String, percent: Float) {
-                report(percent)
-                app.scope.launch { app.reading.savePosition(id, position, percent) }
-            }
-            private fun report(value: Float) {
-                // 滚动时收起工具栏，把屏幕留给正文。
-                if (kotlin.math.abs(value - percent) > 0.002f) bars = false
-                percent = value
+            override fun onOpened(items: List<TocItem>, at: Float, view: Boolean) { toc = items; percent = at; zoomable = view }
+            override fun onPosition(position: String, at: Float) {
+                percent = at
                 activity++
+                app.scope.launch { app.reading.savePosition(id, position, at) }
             }
             override fun onFinished() { app.scope.launch { app.reading.markFinished(id) } }
             override fun onDocumentLink(path: String, hash: String) {
@@ -179,7 +197,9 @@ private fun Reader(
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                     .onFailure { Toast.makeText(context, "没有能打开这个链接的应用", Toast.LENGTH_SHORT).show() }
             }
-            override fun onNext() { loaded.nextId?.let(onReplace) }
+            override fun onNext() { loaded.next?.let { onReplace(it.id, false) } }
+            // 滚动时收起上下栏，把屏幕留给正文。
+            override fun onScrolled() { bars = false }
             override fun onTap() { bars = !bars; activity++ }
             override fun onCopy(text: String) {
                 context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Mori Reader", text))
@@ -192,7 +212,7 @@ private fun Reader(
         val server = ContentServer(context, app.reading, app.libraries, app.remoteImages, BuildConfig.DEBUG && settings.devServer) { currentSettings.remoteImages }
         ReaderWebView(context, server, events).apply {
             setBackgroundColor(theme.colors().bg.toArgb())
-            open(OpenRequest(ReaderWebView.documentUrl(opened.library.id, opened.document.path), opened.state.position, hash, find, loaded.nextTitle))
+            open(OpenRequest(ReaderWebView.documentUrl(opened.library.id, opened.document.path), opened.state.position, hash, find, loaded.next?.title))
         }
     }
     DisposableEffect(web) { onDispose { web.close() } }
@@ -228,17 +248,19 @@ private fun Reader(
             { web },
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
         )
-        AnimatedVisibility(bars && !viewing, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it }, exit = slideOutVertically { it }) {
-            ReaderBar(percent.takeUnless { Formats.isPicture(opened.document.path) }, toc.isNotEmpty()) { sheet = it }
+    }
+    ReaderChrome(loaded, bars && !viewing, toc, settings, app::updateSettings, onReplace, onGoTo = { web.goTo(it) }) {
+        if (zoomable) {
+            IconButton(web::rotate) { Icon(MoriIcons.Rotate, "旋转 90 度", tint = Mori.colors.muted) }
+            IconButton(web::fit) { Icon(MoriIcons.Fit, "适应屏幕", tint = Mori.colors.muted) }
+        } else if (!Formats.isPicture(opened.document.path)) {
+            Text("${(percent * 100).toInt()}%", Modifier.padding(end = 14.dp), color = Mori.colors.muted, fontSize = 14.sp)
         }
     }
     if (changed && !viewing) {
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), Alignment.TopCenter) {
-            Button(onReload, Modifier.padding(top = 10.dp)) { Text("内容已更新，点此刷新") }
+            Button(onReload, Modifier.padding(top = if (bars) TITLE_HEIGHT + 10.dp else 10.dp)) { Text("内容已更新，点此刷新") }
         }
-    }
-    sheet?.let { current ->
-        ReaderSheet(current, toc, settings, app::updateSettings, onGoTo = { web.goTo(it) }) { sheet = null }
     }
 }
 
@@ -273,59 +295,111 @@ private fun LargeFile(app: MoriApp, entry: SyncEntryEntity, onReady: () -> Unit)
     }
 }
 
+/** 所有文件共用的上下栏：标题在上，上一篇、目录、设置、下一篇在下，一起显示或隐藏。 */
 @Composable
-private fun ReaderBar(percent: Float?, hasContents: Boolean, onSheet: (Sheet) -> Unit) {
-    Column(Modifier.background(Mori.colors.surface)) {
-        HorizontalDivider(color = Mori.colors.line)
-        Row(
-            Modifier.navigationBarsPadding().fillMaxWidth().height(58.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BarButton(MoriIcons.Contents, "目录", Modifier.weight(1f), hasContents) { onSheet(Sheet.Contents) }
-            BarButton(MoriIcons.Text, "字体", Modifier.weight(1f)) { onSheet(Sheet.Text) }
-            BarButton(MoriIcons.Theme, "主题", Modifier.weight(1f)) { onSheet(Sheet.Theme) }
-            if (percent != null) Box(Modifier.weight(1f), Alignment.Center) { Text("${(percent * 100).toInt()}%", color = Mori.colors.muted, fontSize = 14.sp) }
+private fun ReaderChrome(
+    loaded: Loaded,
+    visible: Boolean,
+    toc: List<TocItem>,
+    settings: AppSettings,
+    onChange: Change,
+    onReplace: (Long, Boolean) -> Unit,
+    onGoTo: (String) -> Unit = {},
+    trailing: @Composable RowScope.() -> Unit = {},
+) {
+    var sheet by remember { mutableStateOf<Sheet?>(null) }
+    var page by rememberSaveable { mutableStateOf(SettingsPage.Theme) }
+    val document = loaded.opened.document
+    Box(Modifier.fillMaxSize()) {
+        AnimatedVisibility(visible, Modifier.align(Alignment.TopCenter), enter = slideInVertically { -it }, exit = slideOutVertically { -it }) {
+            Bar(WindowInsetsSides.Top) {
+                Row(Modifier.fillMaxWidth().height(TITLE_HEIGHT).padding(start = 22.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(document.title, Modifier.weight(1f).padding(end = 10.dp), color = Mori.colors.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    trailing()
+                }
+                HorizontalDivider(color = Mori.colors.line)
+            }
         }
+        AnimatedVisibility(visible, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it }, exit = slideOutVertically { it }) {
+            Bar(WindowInsetsSides.Bottom) {
+                HorizontalDivider(color = Mori.colors.line)
+                Row(Modifier.fillMaxWidth().height(58.dp)) {
+                    BarButton(MoriIcons.Previous, "上一篇", "已是第一篇".takeIf { loaded.previous == null }) { onReplace(loaded.previous!!.id, true) }
+                    BarButton(MoriIcons.Contents, "目录", "这篇没有目录".takeIf { toc.isEmpty() }) { sheet = Sheet.Contents }
+                    BarButton(MoriIcons.Settings, "设置", null) { sheet = Sheet.Settings }
+                    BarButton(MoriIcons.Next, "下一篇", "已是最后一篇".takeIf { loaded.next == null }) { onReplace(loaded.next!!.id, false) }
+                }
+            }
+        }
+    }
+    when (sheet) {
+        Sheet.Contents -> ContentsSheet(toc, onGoTo) { sheet = null }
+        Sheet.Settings -> {
+            // 字体、字号对图片和图表不起作用。
+            val pages = SettingsPage.entries.filter { it != SettingsPage.Text || !Formats.isPicture(document.path) }
+            SettingsSheet(pages, page.takeIf { it in pages } ?: pages[0], { page = it }, settings, onChange) { sheet = null }
+        }
+        null -> Unit
     }
 }
 
+/** 盖在正文上的横条，挡住落在上面的点击。 */
 @Composable
-private fun BarButton(icon: ImageVector, label: String, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    val color = if (enabled) Mori.colors.muted else Mori.colors.line
-    Column(modifier.fillMaxSize().clickable(enabled, onClick = onClick), Arrangement.Center, Alignment.CenterHorizontally) {
-        Icon(icon, null, Modifier.size(22.dp), tint = color)
-        Text(label, color = color, fontSize = 11.sp, lineHeight = 16.sp)
+private fun Bar(side: WindowInsetsSides, content: @Composable ColumnScope.() -> Unit) = Column(
+    Modifier.fillMaxWidth().pointerInput(Unit) {}.background(Mori.colors.surface)
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(side + WindowInsetsSides.Horizontal)),
+    content = content,
+)
+
+/** [unavailable] 是不能用的原因，点灰色的图标时提示。 */
+@Composable
+private fun RowScope.BarButton(icon: ImageVector, label: String, unavailable: String?, onClick: () -> Unit) {
+    val context = LocalContext.current
+    Box(
+        Modifier.weight(1f).fillMaxSize().clickable(role = Role.Button) {
+            if (unavailable == null) onClick() else Toast.makeText(context, unavailable, Toast.LENGTH_SHORT).show()
+        },
+        Alignment.Center,
+    ) {
+        Icon(icon, unavailable ?: label, Modifier.size(24.dp), tint = if (unavailable == null) Mori.colors.muted else Mori.colors.line)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ReaderSheet(
-    sheet: Sheet,
-    toc: List<TocItem>,
-    settings: AppSettings,
-    onChange: ((AppSettings) -> AppSettings) -> Unit,
-    onGoTo: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
+private fun ContentsSheet(toc: List<TocItem>, onGoTo: (String) -> Unit, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismiss, containerColor = Mori.colors.surface) {
-        when (sheet) {
-            Sheet.Contents -> {
-                val top = toc.minOf { it.level }
-                LazyColumn(contentPadding = PaddingValues(start = 22.dp, end = 22.dp, bottom = 24.dp)) {
-                    items(toc, key = { it.id }) { item ->
-                        Text(
-                            item.text,
-                            Modifier.fillMaxWidth().clickable { onGoTo(item.id); onDismiss() }
-                                .padding(start = ((item.level - top) * 16).dp, top = 12.dp, bottom = 12.dp),
-                            color = if (item.level == top) Mori.colors.text else Mori.colors.muted,
-                            fontSize = 15.sp, lineHeight = 21.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+        val top = toc.minOf { it.level }
+        LazyColumn(contentPadding = PaddingValues(start = 22.dp, end = 22.dp, bottom = 24.dp)) {
+            items(toc, key = { it.id }) { item ->
+                Text(
+                    item.text,
+                    Modifier.fillMaxWidth().clickable { onGoTo(item.id); onDismiss() }
+                        .padding(start = ((item.level - top) * 16).dp, top = 12.dp, bottom = 12.dp),
+                    color = if (item.level == top) Mori.colors.text else Mori.colors.muted,
+                    fontSize = 15.sp, lineHeight = 21.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
             }
-            Sheet.Text -> Box(Modifier.padding(start = 22.dp, end = 22.dp, bottom = 28.dp)) { TextSettings(settings, onChange) }
-            Sheet.Theme -> Box(Modifier.padding(start = 22.dp, end = 22.dp, bottom = 28.dp)) { ThemeSettings(settings, onChange) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsSheet(pages: List<SettingsPage>, page: SettingsPage, onPage: (SettingsPage) -> Unit, settings: AppSettings, onChange: Change, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Mori.colors.surface) {
+        SecondaryTabRow(pages.indexOf(page), containerColor = Mori.colors.surface, contentColor = Mori.colors.accent, divider = { HorizontalDivider(color = Mori.colors.line) }) {
+            for (item in pages) {
+                Tab(item == page, { onPage(item) }, selectedContentColor = Mori.colors.accent, unselectedContentColor = Mori.colors.muted, text = { Text(item.label, fontSize = 15.sp) })
+            }
+        }
+        // 各页高度一致，切换时面板不会忽高忽低。
+        Box(Modifier.heightIn(min = 250.dp).verticalScroll(rememberScrollState()).padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 28.dp)) {
+            when (page) {
+                SettingsPage.Theme -> ThemeSettings(settings, onChange)
+                SettingsPage.Text -> TextSettings(settings, onChange)
+                SettingsPage.Orientation -> OrientationSettings(settings, onChange)
+            }
         }
     }
 }

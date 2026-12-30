@@ -45,7 +45,7 @@ class MoriApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
         scope.launch { loose.cleanUp() }
     }
 }

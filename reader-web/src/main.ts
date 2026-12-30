@@ -5,8 +5,8 @@ import { drawDiagram, errorText, redrawDiagrams, watchDiagrams } from './diagram
 import { findText, markFound } from './find'
 import { diagramSource, findMark, renderInto, slug } from './render'
 import { isDiagram, isImage } from './resolve'
-import { Scroller } from './scroller'
-import { layoutTables } from './tables'
+import { BAR, Scroller } from './scroller'
+import { layoutMath, layoutTables } from './tables'
 import { parseView, Viewer, type ViewerOptions, type ViewPosition } from './viewer'
 
 const article = document.getElementById('article')!
@@ -28,6 +28,7 @@ function applySettings(s: Settings) {
   const root = document.documentElement
   root.style.setProperty('--font-size', `${s.fontSize}px`)
   root.style.setProperty('--line-height', String(s.lineHeight))
+  root.style.setProperty('--bar', `${BAR}px`)
   root.style.setProperty('--margin', `${s.margin}px`)
   const changed = theme !== '' && theme !== s.theme
   root.dataset.theme = theme = s.theme
@@ -35,6 +36,7 @@ function applySettings(s: Settings) {
   if (s.font === 'serif') void import('@fontsource-variable/noto-serif-sc/index.css')
   root.dataset.font = s.font
   layoutTables(article)
+  layoutMath(article)
   if (changed) {
     redrawDiagrams(article)
     redrawPage?.()
@@ -82,10 +84,8 @@ async function openPage(message: OpenMessage) {
     if (viewer.isOpen) at = viewer.position()
     const page: ViewerOptions['page'] = {
       position: at,
-      next: message.next,
       changed: (p) => send({ t: 'position', token, position: p, percent: 0 }),
       tapped: () => send({ t: 'tap' }),
-      goNext: () => send({ t: 'next' }),
     }
     if (source) {
       const { svg, width, height } = await drawDiagram(source)
@@ -128,7 +128,7 @@ async function open(message: OpenMessage) {
   try {
     if (isDiagram(message.url) || isImage(message.url)) {
       await openPage(message)
-      if (mine === token) send({ t: 'opened', token, percent: 0, toc: [] })
+      if (mine === token) send({ t: 'opened', token, percent: 0, toc: [], view: viewer.isOpen })
       return
     }
     const source = await load(message.url)
@@ -136,6 +136,7 @@ async function open(message: OpenMessage) {
     const { toc, blocks, infos } = await renderInto(article, source, { url: message.url, allowRemote: message.settings.remoteImages })
     if (mine !== token) return
     layoutTables(article)
+    layoutMath(article)
     renderFooter(message.next)
     const { find } = message
     const reveal = () => {
@@ -147,7 +148,7 @@ async function open(message: OpenMessage) {
     if (message.hash) goto(message.hash)
     if (found) scroller.scrollToElement(found, innerHeight * 0.3)
     watchDiagrams(article)
-    send({ t: 'opened', token, percent: scroller.percent(), toc })
+    send({ t: 'opened', token, percent: scroller.percent(), toc, view: false })
     void highlightCode(article, () => mine !== token).then(() => {
       // 代码着色会重建节点，标记要补回来。
       if (found && !found.isConnected && mine === token) reveal()
@@ -238,12 +239,14 @@ addEventListener('resize', () => {
   if (innerWidth === width) return
   width = innerWidth
   layoutTables(article)
+  layoutMath(article)
 })
 
 function receive(message: Incoming) {
   if (message.t === 'open') void open(message)
   else if (message.t === 'settings') applySettings(message.settings)
   else if (message.t === 'closeViewer') viewer.isModal && viewer.close()
+  else if (message.t === 'view') viewer.isOpen && viewer[message.act]()
   else if (message.t === 'page') viewer.isOpen || scroller.turn(message.direction)
   else goto(message.id)
 }

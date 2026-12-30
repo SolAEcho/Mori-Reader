@@ -19,8 +19,8 @@ export interface ViewerOptions {
   start: 'fit' | 'read'
   /** 位图放大到原尺寸的几倍为止；矢量内容不限制。 */
   bitmap?: boolean
-  /** 整篇文稿就是这张图：没有关闭按钮，并记住位置。 */
-  page?: { position: ViewPosition | null; next: string | null; changed(p: ViewPosition): void; tapped(): void; goNext(): void }
+  /** 整篇文稿就是这张图：占满屏幕并记住位置，按钮在原生的标题栏里。 */
+  page?: { position: ViewPosition | null; changed(p: ViewPosition): void; tapped(): void }
   closed?(): void
 }
 
@@ -29,8 +29,9 @@ const ICONS = {
   fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
   rotate: 'M19 5v5h-5M19 10a7.5 7.5 0 1 0 .5 5',
 }
+/** 点开嵌入块时，查看器自己的按钮栏高度。 */
 const TOP = 52
-const BOTTOM = 40
+const EDGE = 12
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
 
@@ -67,7 +68,7 @@ export class Viewer {
     this.stage.addEventListener('wheel', (e) => {
       e.preventDefault()
       this.stop()
-      this.zoomAt(this.scale * Math.exp(-e.deltaY / 400), e.clientX, e.clientY - TOP)
+      this.zoomAt(this.scale * Math.exp(-e.deltaY / 400), e.clientX, e.clientY - this.top)
       this.settle()
     }, { passive: false })
     addEventListener('resize', () => {
@@ -95,7 +96,7 @@ export class Viewer {
     item.classList.add('viewer-item')
     this.stage.replaceChildren(item)
     this.layer.querySelector('.viewer-bar')?.remove()
-    this.layer.append(this.bar())
+    if (!options.page) this.layer.append(this.bar())
     this.w = Math.max(1, size?.width ?? item.offsetWidth)
     this.h = Math.max(1, size?.height ?? item.offsetHeight)
     if (options.page?.position) this.restore(options.page.position)
@@ -121,7 +122,7 @@ export class Viewer {
     return {
       v: 1,
       kind: 'view',
-      zoom: round(this.scale / this.fit()),
+      zoom: round(this.scale / this.fitScale()),
       cx: round((width / 2 - this.x) / (this.outerW * this.scale)),
       cy: round((height / 2 - this.y) / (this.outerH * this.scale)),
       quarter: this.quarter,
@@ -138,19 +139,24 @@ export class Viewer {
       b.addEventListener('click', act)
       return b
     }
-    const page = this.options.page
-    if (page?.next) {
-      const next = Object.assign(document.createElement('button'), { className: 'viewer-next', textContent: `下一篇：${page.next}` })
-      next.addEventListener('click', () => page.goNext())
-      bar.append(next)
-    }
-    bar.append(button('rotate', '旋转 90 度', () => this.rotate()), button('fit', '适应屏幕', () => this.animate(() => this.fitAll())))
-    if (!page) bar.append(button('close', '关闭', () => this.close()))
+    bar.append(
+      button('rotate', '旋转 90 度', () => this.rotate()),
+      button('fit', '适应屏幕', () => this.fit()),
+      button('close', '关闭', () => this.close()),
+    )
     return bar
   }
 
+  private get top() {
+    return this.options.page ? 0 : TOP
+  }
   private area() {
-    return { width: innerWidth, height: Math.max(80, innerHeight - TOP) }
+    return { width: innerWidth, height: Math.max(80, innerHeight - this.top) }
+  }
+  /** 上下留出的距离。竖屏看整页的图时，避开原生的标题栏和工具栏；横屏高度不够，让它们盖住图。 */
+  private pads() {
+    if (!this.options.page) return { top: EDGE, bottom: 40 }
+    return innerHeight > innerWidth ? { top: 60, bottom: 90 } : { top: EDGE, bottom: EDGE }
   }
   private get outerW() {
     return this.quarter % 2 ? this.h : this.w
@@ -158,30 +164,29 @@ export class Viewer {
   private get outerH() {
     return this.quarter % 2 ? this.w : this.h
   }
-  private fit() {
+  private fitScale() {
     const { width, height } = this.area()
-    const s = Math.min((width - 24) / this.outerW, (height - BOTTOM - 12) / this.outerH)
+    const { top, bottom } = this.pads()
+    const s = Math.min((width - EDGE * 2) / this.outerW, (height - top - bottom) / this.outerH)
     return this.options.bitmap ? Math.min(s, 2) : Math.min(s, 3)
   }
   private limits() {
-    const fit = this.fit()
+    const fit = this.fitScale()
     return { min: Math.min(fit, 1) * 0.8, max: Math.max(fit * 8, 6) }
   }
 
   private fitAll() {
-    this.scale = this.fit()
-    const { width, height } = this.area()
-    this.x = (width - this.outerW * this.scale) / 2
-    this.y = (height - BOTTOM - this.outerH * this.scale) / 2
+    this.scale = this.fitScale()
+    this.bound()
   }
 
   private reset() {
     this.fitAll()
     if (this.options.start === 'read' && this.scale < 1) {
       // 宽度稍大时缩到刚好放下；差得太多就保持能看清的大小，让读者自己滑动。
-      this.scale = clamp((this.area().width - 24) / this.outerW, 0.8, 1)
-      this.x = 12
-      this.y = 0
+      this.scale = clamp((this.area().width - EDGE * 2) / this.outerW, 0.8, 1)
+      this.x = EDGE
+      this.y = this.pads().top
       this.bound()
     }
     this.draw()
@@ -190,7 +195,7 @@ export class Viewer {
   private restore(p: ViewPosition) {
     this.quarter = ((Math.round(p.quarter) % 4) + 4) % 4
     const { min, max } = this.limits()
-    this.scale = clamp(p.zoom * this.fit(), min, max)
+    this.scale = clamp(p.zoom * this.fitScale(), min, max)
     const { width, height } = this.area()
     this.x = width / 2 - p.cx * this.outerW * this.scale
     this.y = height / 2 - p.cy * this.outerH * this.scale
@@ -198,7 +203,11 @@ export class Viewer {
     this.draw()
   }
 
-  private rotate() {
+  fit() {
+    this.animate(() => this.fitAll())
+  }
+
+  rotate() {
     this.quarter = (this.quarter + 1) % 4
     this.reset()
     this.save()
@@ -207,10 +216,11 @@ export class Viewer {
   /** 内容比屏幕小时居中，大时不允许拖出边缘。 */
   private bound() {
     const { width, height } = this.area()
-    const axis = (pos: number, size: number, room: number, end: number) =>
-      size <= room - end ? (room - end - size) / 2 : clamp(pos, room - end - size, 12)
-    this.x = axis(this.x, this.outerW * this.scale, width, 12)
-    this.y = axis(this.y, this.outerH * this.scale, height, BOTTOM)
+    const { top, bottom } = this.pads()
+    const axis = (pos: number, size: number, room: number, start: number, end: number) =>
+      size <= room - start - end ? start + (room - start - end - size) / 2 : clamp(pos, room - end - size, start)
+    this.x = axis(this.x, this.outerW * this.scale, width, EDGE, EDGE)
+    this.y = axis(this.y, this.outerH * this.scale, height, top, bottom)
   }
 
   private zoomAt(target: number, px: number, py: number) {
@@ -268,7 +278,7 @@ export class Viewer {
   private down(e: PointerEvent) {
     this.stop()
     this.stage.setPointerCapture(e.pointerId)
-    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY - TOP })
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY - this.top })
     this.velocity = { x: 0, y: 0, time: e.timeStamp }
     if (this.pointers.size === 1) this.moved = false
     else this.moved = true
@@ -277,7 +287,7 @@ export class Viewer {
   private move(e: PointerEvent) {
     const last = this.pointers.get(e.pointerId)
     if (!last) return
-    const now = { x: e.clientX, y: e.clientY - TOP }
+    const now = { x: e.clientX, y: e.clientY - this.top }
     if (!this.moved && Math.hypot(now.x - last.x, now.y - last.y) < 8) return
     if (!this.moved) {
       this.moved = true
@@ -351,7 +361,7 @@ export class Viewer {
     if (time - last.time < 320 && Math.hypot(x - last.x, y - last.y) < 40) {
       clearTimeout(this.tapTimer)
       this.lastTap = { time: 0, x: 0, y: 0 }
-      const base = this.options.start === 'read' ? Math.max(1, this.fit()) : this.fit()
+      const base = this.options.start === 'read' ? Math.max(1, this.fitScale()) : this.fitScale()
       const zoomed = this.scale > base * 1.3
       this.animate(() => {
         if (zoomed) this.options.start === 'read' ? this.zoomAt(base, x, y) : this.fitAll()

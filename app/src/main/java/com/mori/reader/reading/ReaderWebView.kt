@@ -3,6 +3,7 @@ package com.mori.reader.reading
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
+import android.view.MotionEvent
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -12,6 +13,7 @@ import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.abs
 
 data class TocItem(val id: String, val level: Int, val text: String)
 
@@ -33,12 +35,16 @@ data class WebSettings(
 }
 
 interface ReaderEvents {
-    fun onOpened(items: List<TocItem>, at: Float)
-    fun onPosition(position: String, percent: Float)
+    /** [view] 表示整篇是一张可以缩放的图。 */
+    fun onOpened(items: List<TocItem>, at: Float, view: Boolean)
+    fun onPosition(position: String, at: Float)
     fun onFinished()
     fun onDocumentLink(path: String, hash: String)
     fun onExternalLink(url: String)
     fun onNext()
+
+    /** 读者滚动了正文。打开时恢复位置引起的滚动不算。 */
+    fun onScrolled()
     fun onCopy(text: String)
 
     /** 嵌入块的查看器打开或关闭。 */
@@ -63,6 +69,9 @@ class ReaderWebView(
     private var request: OpenRequest? = null
     private var webSettings: WebSettings? = null
     private var closed = false
+    private val slop = 24 * resources.displayMetrics.density
+    private var touched = false
+    private var travelled = 0
 
     init {
         isVerticalScrollBarEnabled = true
@@ -98,8 +107,34 @@ class ReaderWebView(
 
     fun goTo(id: String) = post(JSONObject().put("t", "goto").put("id", id))
 
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) startScroll()
+        return super.onTouchEvent(event)
+    }
+
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        if (!touched) return
+        travelled += abs(t - oldt)
+        if (travelled > slop) events.onScrolled()
+    }
+
+    private fun startScroll() {
+        touched = true
+        travelled = 0
+    }
+
+    /** 图表和图片文稿：旋转 90 度。 */
+    fun rotate() = post(JSONObject().put("t", "view").put("act", "rotate"))
+
+    /** 图表和图片文稿：整张适应屏幕。 */
+    fun fit() = post(JSONObject().put("t", "view").put("act", "fit"))
+
     /** 翻一屏，1 向下，-1 向上。 */
-    fun turn(direction: Int) = post(JSONObject().put("t", "page").put("direction", direction))
+    fun turn(direction: Int) {
+        startScroll()
+        post(JSONObject().put("t", "page").put("direction", direction))
+    }
 
     fun closeViewer() = post(JSONObject().put("t", "closeViewer"))
 
@@ -156,6 +191,7 @@ class ReaderWebView(
                         items.getJSONObject(i).let { TocItem(it.optString("id"), it.optInt("level", 1), it.optString("text")) }
                     },
                     m.optDouble("percent", 0.0).toFloat(),
+                    m.optBoolean("view"),
                 )
             }
             "position" -> m.optJSONObject("position")?.let(::reportPosition)

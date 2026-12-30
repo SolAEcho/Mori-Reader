@@ -1,5 +1,8 @@
 import { locate, type BlockInfo, type Position } from './anchor'
 
+/** 标题栏的高度。它盖在正文上，所以阅读位置从它的下沿算起，重新打开时第一行不会被挡住。 */
+export const BAR = 52
+
 /**
  * 维护阅读位置。恢复位置后处于"钉住"状态：图片加载、字号变化、横竖屏切换
  * 引起的高度变化都会重新对齐，直到用户自己开始滚动。
@@ -44,7 +47,7 @@ export class Scroller {
   }
 
   /** [above] 是元素上方留出的距离。 */
-  scrollToElement(el: HTMLElement, above = 8) {
+  scrollToElement(el: HTMLElement, above = BAR + 8) {
     this.pinned = null
     this.userMoved = true
     scrollTo(0, el.getBoundingClientRect().top + scrollY - above)
@@ -81,8 +84,9 @@ export class Scroller {
     this.widthChanged()
     const found = locate(this.infos, this.pinned)
     if (!found) return
+    if (found.block === 0 && found.ratio === 0) return scrollTo(0, 0)
     const rect = this.blocks[found.block].getBoundingClientRect()
-    scrollTo(0, rect.top + scrollY + rect.height * found.ratio)
+    scrollTo(0, rect.top + scrollY + rect.height * found.ratio - BAR)
   }
 
   private width = innerWidth
@@ -104,16 +108,16 @@ export class Scroller {
 
   private measure(): Position | null {
     if (this.blocks.length === 0) return null
-    // 二分查找最后一个顶端不低于视口顶端的块。
+    // 二分查找最后一个顶端不低于标题栏下沿的块。
     let lo = 0
     let hi = this.blocks.length - 1
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1
-      if (this.blocks[mid].getBoundingClientRect().top <= 1) lo = mid
+      if (this.blocks[mid].getBoundingClientRect().top <= BAR + 1) lo = mid
       else hi = mid - 1
     }
     const rect = this.blocks[lo].getBoundingClientRect()
-    const ratio = rect.height > 0 ? Math.min(1, Math.max(0, -rect.top / rect.height)) : 0
+    const ratio = rect.height > 0 ? Math.min(1, Math.max(0, (BAR - rect.top) / rect.height)) : 0
     return { v: 1, block: lo, ratio, text: this.infos[lo].text, headings: this.infos[lo].headings, percent: this.percent() }
   }
 
