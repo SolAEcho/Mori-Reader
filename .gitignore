@@ -1,0 +1,13 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+node_modules/
+reader-web/dist/
+reader-web/test-results/
+app/src/main/assets/reader/
+*.jks
+*.keystore
+keystore.properties

@@ -1,0 +1,45 @@
+/* 由 design/tokens.json 生成，请勿手改。 */
+[data-theme='white'] {
+  color-scheme: light;
+  --bg: #FAFBF9;
+  --surface: #FFFFFF;
+  --text: #2B302C;
+  --muted: #68716A;
+  --line: #E3E8E3;
+  --accent: #4A7559;
+  --accent-soft: #E8F0EA;
+  --info: #3F6C8F;
+  --warn: #8F6424;
+  --danger: #A34B42;
+  --mark: #E3EBC4;
+}
+
+[data-theme='paper'] {
+  color-scheme: light;
+  --bg: #F5EFE0;
+  --surface: #FBF7EC;
+  --text: #3B342A;
+  --muted: #756A58;
+  --line: #E2D8C2;
+  --accent: #647240;
+  --accent-soft: #E9E5CC;
+  --info: #4C6A80;
+  --warn: #8A5F22;
+  --danger: #9B4A3C;
+  --mark: #E4DDA6;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #121413;
+  --surface: #1B1E1C;
+  --text: #C9CEC9;
+  --muted: #8B938C;
+  --line: #2A2F2B;
+  --accent: #8DB89A;
+  --accent-soft: #233029;
+  --info: #8AB0CC;
+  --warn: #D0AC74;
+  --danger: #D99288;
+  --mark: #3E472B;
+}

@@ -1,0 +1,9 @@
+flowchart TD
+  UI[Compose 界面] --> Core[业务层]
+  UI --> Reader[阅读页]
+  Reader <-->|消息桥| Web[正文网页]
+  Web -->|请求正文和图片| Gate[资源拦截器]
+  Gate --> Files[本地文件夹或镜像]
+  Core --> Files
+  Core --> DB[(Room 数据库)]
+  Core -->|只读请求| NAS[飞牛 WebDAV]
