@@ -81,3 +81,7 @@ Changes to `reader-web/src` then reload immediately. Open `chrome://inspect` in 
 ### Change colors
 
 Edit only `design/tokens.json`, then run `cd reader-web; npm run tokens` to update both the CSS and the Kotlin code.
+
+## License
+
+Released under the [MIT License](LICENSE). Bundled third-party software and fonts keep their own licenses, listed in the app under Settings (设置) → 开源许可.

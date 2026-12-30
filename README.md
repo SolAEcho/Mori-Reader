@@ -77,3 +77,7 @@ adb 在 SDK 的 `platform-tools` 目录里。
 ### 改颜色
 
 只改 `design/tokens.json`，再运行 `cd reader-web; npm run tokens`，会同时更新 CSS 和 Kotlin。
+
+## 许可证
+
+本项目使用 [MIT 许可证](LICENSE)。内置的第三方软件和字体遵循各自的许可证，可在应用的"设置"→"开源许可"中查看。
